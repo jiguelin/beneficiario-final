@@ -122,8 +122,7 @@ def bloques(exp: dict, hoy: date, todo: bool = False) -> dict[str, list[dict]]:
     naturales = [s for s in exp["socios"] if not s["es_empresa"] and not s["sin_acciones"]]
     if len(naturales) > 1 and (todo or not any(s["parientes"] for s in naturales)):
         r["parentesco"] = [{"titulo": "Parentesco entre socios", "puntos": [
-            _punto("¿Los socios son familiares o pareja entre sí?", "SUNAT suma lo que tienen los familiares cercanos para saber a quién se declara.",
-                   "Si lo son, indíquennos el parentesco, por ejemplo madre e hijo.")]}]
+            _punto("¿Cuál es el parentesco entre los socios, si lo hay?", "SUNAT suma lo que tienen los familiares cercanos para saber a quién se declara.")]}]
     if any("anual 2024" in x["nombre"] and (todo or not x["listo"]) for x in que_falta(exp)):
         r["ingresos"] = [{"titulo": "Ingresos de 2024", "puntos": [
             _punto("Declaración anual de Renta 2024", "el monto de ingresos define la fecha en que le toca declarar a la empresa.")]}]

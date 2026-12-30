@@ -103,6 +103,12 @@ def test_la_multa_nunca_va_en_el_mensaje_al_cliente(recien, hoy):
     assert "mínimo de 5 UIT (S/ 27,500)" in solicitud.nota_interna(recien, hoy)
 
 
+def test_el_parentesco_se_pregunta_de_forma_neutral(recien, hoy):
+    bloque = solicitud.bloques(recien, hoy)["parentesco"][0]
+    texto = " ".join(solicitud._linea(p, str, True) for p in bloque["puntos"]).lower()
+    assert "¿cuál es el parentesco entre los socios, si lo hay?" in texto and "pareja" not in texto and "madre" not in texto
+
+
 def test_al_corregir_se_pide_la_constancia(recien, hoy):
     recien.update(situacion="error", periodo_anterior="2026/09")
     assert "Constancia de la última declaración" in _texto(recien, hoy)
