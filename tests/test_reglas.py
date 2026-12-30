@@ -96,7 +96,8 @@ def test_obligada_antes_de_2025(hoy):
 
 def test_multa_y_ruc():
     assert R.multa(date(2026, 8, 20)) == {"anio": 2026, "uit": 5500, "min": 27500, "max": 275000}
-    assert R.multa(date(2027, 1, 20))["uit"] is None  # hasta que se publique la UIT 2027
+    assert R.multa(date(2027, 1, 20))["min"] == 28500  # D.S. 325-2026-EF
+    assert R.multa(date(2040, 1, 20))["uit"] is None  # hasta que se publique la UIT de ese año
     assert R.ruc_valido("20999999906") and not R.ruc_valido("20999999907") and not R.ruc_valido("123")
 
 
