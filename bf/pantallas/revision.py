@@ -311,13 +311,17 @@ def _declarar_pareja(exp: dict, s: dict) -> None:
 def _familia(exp: dict, s: dict, a: dict) -> None:
     x, y, z = st.columns(3)
     with x:
-        ui.lista(s["id"], "estado_civil", "estado_civil")
+        ui.lista(s["id"], "estado_civil", "estado_civil", ayuda="Si no están casados pero conviven como pareja: «Unión de Hecho». " + ui.EXPLICA["union"])
     if s["estado_civil"] in CIVIL_CON_PAREJA:
         with y:
             ui.texto(s["id"], "doc_conyuge", "Documento de la pareja", maximo=15)
         with z:
             ui.lista(s["id"], "regimen", "regimen", solo=["03"] if s["estado_civil"] == "05" else ["01", "02"],
                      ayuda="Al casarse rige la sociedad de gananciales, salvo que hayan elegido separación de patrimonios por escritura pública inscrita.")
+        with st.expander("¿Qué régimen elijo?"):
+            st.markdown(f"- **Sociedad de Gananciales:** {ui.EXPLICA['gananciales']}\n- **Separación de Patrimonios:** {ui.EXPLICA['separacion']}\n"
+                        f"- **Unión de Hecho:** {ui.EXPLICA['union']}")
+            st.caption("Unión de Hecho no es para casados. Si es el caso, elige primero «Unión de Hecho» en Estado civil.")
         ui.texto(s["id"], "conyuge", "Nombre de la pareja", "Solo para el formato que firma. El Excel no lo pide.")
         if a["califica"] and s["doc_conyuge"]:
             _declarar_pareja(exp, s)

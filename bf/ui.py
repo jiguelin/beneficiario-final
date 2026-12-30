@@ -45,6 +45,10 @@ EXPLICA = {
     "formato": "Hoja que cada beneficiario firma ante notario. La guarda la empresa; no se sube a SUNAT.",
     "anual": "No. Se presenta una vez y se repite solo si algo cambia.",
     "custodia": "País donde están guardadas las acciones o el libro de matrícula.",
+    "union": "Convivientes sin casarse: pareja estable, sin impedimento para casarse y con dos años continuos o más juntos. "
+             "Para SUNAT tiene efectos plenos si está en escritura pública e inscrita en SUNARP, o declarada por un juez.",
+    "gananciales": "Casados que comparten lo que adquieren durante el matrimonio. Es lo que rige si no eligieron otra cosa.",
+    "separacion": "Casados que firmaron una escritura pública de separación de patrimonios, inscrita en SUNARP. Cada uno es dueño de lo suyo.",
     "valor_nominal": "Lo que vale cada acción según la escritura, en soles.",
 }
 

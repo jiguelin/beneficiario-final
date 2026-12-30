@@ -100,6 +100,8 @@ def _simplificado(exp: dict, toca: dict, hoy) -> None:
                 a.markdown(ui.md(etiqueta))
                 if es_lista:
                     b.markdown(f":gray[Elige:] {ui.md(valor)}")
+                    if etiqueta == "Régimen Patrimonial" and valor != "Unión de Hecho":
+                        b.caption("SUNAT también muestra «Unión de Hecho», pero es para convivientes que no se casaron.")
                 else:
                     b.code(valor, language=None, wrap_lines=True)
     listo = st.session_state.get("paquete")

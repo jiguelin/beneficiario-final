@@ -182,3 +182,12 @@ def test_gerente_que_no_reside_en_peru_usa_el_excel(casado):
     casado["representante"].update(es_residente=False, num_doc="X1")
     forma = modelo.forma_de_presentar(casado)
     assert forma["simple"] is False and "representante legal" in forma["motivo"]
+
+
+def test_union_de_hecho_es_para_quien_no_se_caso(eirl, hoy):
+    s = eirl["socios"][0]
+    s.update(estado_civil="02", doc_conyuge="70000099", regimen="03")  # casado con régimen de unión de hecho: no corresponde
+    assert any("El régimen no corresponde" in b for b in validaciones.bloqueos(eirl, hoy))
+    s["estado_civil"] = "05"
+    assert validaciones.bloqueos(eirl, hoy) == []
+    assert ("Régimen Patrimonial", "Unión de Hecho", True) in dict(paquete.guia_simplificada(eirl))["Beneficiario Final"]
