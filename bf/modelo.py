@@ -652,7 +652,8 @@ def es_simplificado(exp: dict) -> bool:
     """Un solo beneficiario, residente y con 10% o más directo: se declara en la web, sin Excel."""
     bf = [a for a in analizar(exp) if a["califica"]]
     return (len(bf) == 1 and bf[0]["directo"] >= MINIMO and not any(p["fila"] for p in bf[0]["socio"]["parientes"])
-            and bool(datos_socio(exp, bf[0]["socio"])["es_residente"]) and not any(s["es_empresa"] for s in exp["socios"]))
+            and bool(datos_socio(exp, bf[0]["socio"])["es_residente"]) and not any(s["es_empresa"] for s in exp["socios"])
+            and bool(exp["representante"]["es_residente"]))  # la web no deja cambiar el país de residencia
 
 
 def forma_de_presentar(exp: dict) -> dict:
@@ -678,6 +679,8 @@ def forma_de_presentar(exp: dict) -> dict:
         motivo = "Ningún socio llega a 10%."
     elif not datos_socio(exp, bf[0]["socio"])["es_residente"]:
         motivo = "El beneficiario final no reside en Perú."
+    elif not exp["representante"]["es_residente"]:
+        motivo = "El representante legal no reside en Perú, y el formulario simplificado no deja cambiar el país."
     else:
         motivo = "El beneficiario final también se declara por propiedad indirecta."
     return {"simple": False, "titulo": "Con el Excel de SUNAT", "motivo": motivo}

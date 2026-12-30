@@ -26,7 +26,7 @@ def test_un_solo_beneficiario_va_sin_excel(exp, hoy):
     exp["socios"][0]["acciones"], exp["empresa"]["tipo"] = 10000.0, "EIRL"
     r = paquete.armar(exp, "Prueba", hoy)
     assert r["excel"] is None and not any(n.endswith(".xlsm") for n in zipfile.ZipFile(io.BytesIO(r["zip"])).namelist())
-    assert "Marca «Formulario Simplificado»" in paquete.leeme(exp, r["periodo"])
+    assert "Elige «Presentar Formulario Simplificado»" in paquete.leeme(exp, r["periodo"])
 
 
 def test_no_genera_si_falta_algo(exp, hoy):

@@ -7,7 +7,7 @@ from __future__ import annotations
 import re
 from datetime import date
 
-from .modelo import (CAMPOS_PERSONA, ETIQUETAS, MINIMO, TIPOS_EMPRESA, accionistas, analizar, cambios, datos_socio, fmt, foto, nombre_corto, nombre_de, nombre_valores,
+from .modelo import (CAMPOS_PERSONA, ETIQUETAS, MINIMO, TIPOS_EMPRESA, accionistas, analizar, cambios, datos_socio, es_simplificado, fmt, foto, nombre_corto, nombre_de, nombre_valores,
                      plano, plano_doc, porcentaje_por_socio)
 from .reglas import a_fecha, corta, corte, estado_plazo, nombre_periodo, que_me_toca, ruc_valido, vencimiento
 
@@ -300,6 +300,33 @@ def _declaraciones(h: Hallazgos, exp: dict, toca: dict, hoy: date) -> None:
             h.falta("periodo", "El número de orden anterior lleva solo números, hasta 10.", "orden_anterior")
 
 
+# Lo que pide el formulario simplificado de SUNAT. Lo demás solo va en el formato que firma el beneficiario.
+PIDE_DEL_REPRESENTANTE = {"es_residente", "pais_residencia", "tipo_doc", "num_doc", "nombres"}
+PIDE_DEL_BENEFICIARIO = PIDE_DEL_REPRESENTANTE | {"domicilio", "estado_civil", "doc_conyuge", "regimen", "porcentaje"}
+
+
+def _lo_pide(exp: dict, donde: str, campo: str) -> bool:
+    """¿El formulario simplificado pide este dato? Solo se pregunta cuando va por el simplificado."""
+    if donde in ("empresa", "socios", "periodo") or not campo:
+        return True
+    if donde == "rep":
+        titular = next((a["socio"] for a in analizar(exp) if a["califica"]), {})
+        return campo in (PIDE_DEL_BENEFICIARIO if titular.get("es_rep") else PIDE_DEL_REPRESENTANTE)
+    return campo in PIDE_DEL_BENEFICIARIO
+
+
+def _solo_lo_que_pide(exp: dict, hallazgos: list[dict]) -> list[dict]:
+    """En el simplificado, lo que falta para el formato firmado se avisa aparte y no detiene la declaración."""
+    beneficiario_es_rep = any(a["califica"] and a["socio"]["es_rep"] for a in analizar(exp))
+    salida = []
+    for x in hallazgos:
+        if x["nivel"] == "nota" or _lo_pide(exp, x["donde"], x["campo"]):
+            salida.append(x)
+        elif x["donde"] != "rep" or beneficiario_es_rep:  # del gerente que no es beneficiario no se usa nada más
+            salida.append({**x, "nivel": "formato"})
+    return salida
+
+
 def revisar(exp: dict, hoy: date) -> list[dict]:
     h = Hallazgos()
     toca = que_me_toca(exp, hoy)
@@ -323,7 +350,7 @@ def revisar(exp: dict, hoy: date) -> list[dict]:
     if exp["empresa"]["tipo"] in ("SA", "SAC") and periodo:
         h.nota("socios", f"Confirma con la matrícula de acciones que estos eran los socios el {corta(corte(periodo))}. "
                          "La venta de acciones no se inscribe en SUNARP.")
-    return list(h)
+    return _solo_lo_que_pide(exp, h) if es_simplificado(exp) else list(h)
 
 
 def pendientes(exp: dict) -> list[tuple[str, str]]:
@@ -359,7 +386,8 @@ def bloqueos(exp: dict, hoy: date) -> list[str]:
     if exp["conflictos"]:
         n = len(exp["conflictos"])
         lista.append(f"{'Un dato no coincide' if n == 1 else f'{n} datos no coinciden'} entre documentos. Elige cuál vale.")
-    if n := len(pendientes(exp)):
+    simple = es_simplificado(exp)
+    if n := sum(not simple or _lo_pide(exp, donde, campo) for donde, campo in pendientes(exp)):
         lista.append(f"{'Queda un dato' if n == 1 else f'Quedan {n} datos'} por confirmar.")
     return lista
 

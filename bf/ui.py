@@ -32,6 +32,7 @@ ESTILO = """
   .st-key-cifras [data-testid="stHorizontalBlock"] {flex-wrap: wrap; gap: .6rem}
   .st-key-cifras [data-testid="stColumn"] {min-width: calc(50% - .6rem); flex: 1 1 calc(50% - .6rem)}
 }
+[data-testid="stCode"] > div, [data-testid="stCode"] > div * {opacity: 1 !important; visibility: visible !important}
 @media (min-width: 900px) {[data-testid="stColumn"]:has(> div > .st-key-panel), [data-testid="stColumn"]:has(.st-key-panel) {position: sticky; top: 4rem; align-self: flex-start}}
 </style>
 """

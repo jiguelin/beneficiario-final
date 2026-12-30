@@ -60,7 +60,7 @@ def test_un_solo_socio_con_diez_va_por_el_simplificado(casado, hoy):
     modelo.anotar_pareja(casado, 0, casado["socios"][0]["id"])
     assert modelo.forma_de_presentar(casado)["simple"] is True  # los datos de la pareja no agregan otro beneficiario
     guia = dict(paquete.guia_simplificada(casado))
-    assert ("Documento del cónyuge", "70000099") in guia["Beneficiario final"]
+    assert ("Número de Documento Cónyuge", "70000099", False) in guia["Beneficiario Final"]
 
 
 def test_forma_segun_el_caso(exp):
@@ -137,4 +137,48 @@ def test_eirl_con_solo_la_ficha_va_por_el_simplificado(hoy):
     assert modelo.forma_de_presentar(e)["simple"] is True
     s = e["socios"][0]
     assert s["es_rep"] and s["tipo_valor"] == "03"
-    assert "Falta: derechos." in {h["texto"] for h in validaciones.revisar(e, hoy)}
+    assert {"nivel": "formato", "texto": "Falta: derechos."}.items() <= next(h for h in validaciones.revisar(e, hoy) if h["campo"] == "acciones").items()
+
+
+@pytest.fixture
+def eirl():
+    """Lo mínimo que pide el formulario simplificado: ni acciones, ni teléfono, ni fecha del formato."""
+    e = modelo.nuevo()
+    e.update(situacion="primera", sin_declaraciones_2024=True)
+    e["empresa"].update(ruc="20000000001", razon_social="EJEMPLO E.I.R.L.", tipo="EIRL", celular="900 000 001", correo="empresa@ejemplo.pe",
+                        fecha_inscripcion="2019-05-10")
+    titular = {"tipo_doc": "01", "num_doc": "70000001", "nombres": "ANA PRUEBA INVENTADA", "domicilio": "AV. INVENTADA 123, LIMA", "porcentaje": 100.0,
+               "estado_civil": "01"}
+    modelo.fusionar(e, {"tipo": "ficha_ruc", "via": "texto", "socios": [titular], "representante": {"num_doc": "70000001"}}, "ficha.pdf")
+    return e
+
+
+def test_el_simplificado_solo_exige_lo_que_pide_sunat(eirl, hoy):
+    assert validaciones.bloqueos(eirl, hoy) == []
+    aparte = {h["campo"] for h in validaciones.revisar(eirl, hoy) if h["nivel"] == "formato"}
+    assert {"acciones", "telefono", "correo", "fecha_formato", "nacimiento"} <= aparte
+    eirl["socios"][0]["estado_civil"] = ""
+    assert any("estado civil" in b for b in validaciones.bloqueos(eirl, hoy))
+    eirl["socios"][0]["estado_civil"] = "02"  # casado: pide el documento de la pareja y el régimen
+    assert any("documento del cónyuge, régimen patrimonial" in b for b in validaciones.bloqueos(eirl, hoy))
+
+
+def test_guia_en_el_orden_del_formulario(eirl, hoy):
+    guia = paquete.guia_simplificada(eirl)
+    assert [b for b, _ in guia] == ["Datos Generales", "Datos Representante Legal", "Beneficiario Final"]
+    assert guia[0][1][0] == ("Celular", "900000001", False)
+    assert [k for k, _, _ in guia[2][1]] == ["Es Residente", "País de Residencia", "Tipo Documento", "Número de Documento", "Nombres y Apellidos", "Domicilio",
+                                             "Estado Civil", "% Participación PJ o Ente Jurídico"]
+    assert guia[2][1][-1][1] == "100"
+    eirl["socios"][0].update(estado_civil="02", doc_conyuge="70000099", regimen="01")
+    assert paquete.guia_simplificada(eirl)[2][1][7:10] == [("Tipo Documento Cónyuge", "DOC. NACIONAL DE IDENTIDAD", True),
+                                                           ("Número de Documento Cónyuge", "70000099", False), ("Régimen Patrimonial", "Sociedad de Gananciales", True)]
+    assert paquete.armar(eirl, "Prueba", hoy)["excel"] is None  # el formato sale con espacios en blanco
+
+
+def test_gerente_que_no_reside_en_peru_usa_el_excel(casado):
+    ana = casado["socios"][0]
+    ana.update({c: casado["representante"][c] for c in modelo.CAMPOS_PERSONA}, es_rep=False)
+    casado["representante"].update(es_residente=False, num_doc="X1")
+    forma = modelo.forma_de_presentar(casado)
+    assert forma["simple"] is False and "representante legal" in forma["motivo"]

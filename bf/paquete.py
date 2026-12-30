@@ -8,9 +8,9 @@ import zipfile
 from datetime import date
 
 from . import excel_sunat, impresos
-from .modelo import analizar, datos_socio, es_simplificado, filas, fmt, titulo
+from .modelo import analizar, datos_socio, es_simplificado, filas, fmt, plano_doc, titulo
 from .parametros import CATALOGOS
-from .reglas import corta, que_me_toca
+from .reglas import que_me_toca
 from .validaciones import alertas_sin_revisar, bloqueos, clave_hallazgo, revisar
 
 CARPETA_EXCEL = "1 Excel de SUNAT/FV3800UtilitarioExcel"
@@ -44,7 +44,8 @@ def pasos_sol(exp: dict, periodo: str) -> list[str]:
                 "Abre «Presentación de declaraciones informativas» y elige Formulario Virtual, FV3800.",
                 f"Escribe el periodo {periodo} y presiona ENTER."]
     if es_simplificado(exp):
-        return comienzo + ["Marca «Formulario Simplificado» y copia los datos de la guía.", "Presiona Enviar.",
+        return comienzo + ["Elige «Presentar Formulario Simplificado». Se abre «Información a presentar».",
+                           "Copia cada dato de la guía en su campo, revisa y presiona Enviar.",
                            "Descarga la constancia del Buzón Electrónico y súbela a esta app."]
     return comienzo + ["Deja sin marcar «Formulario Simplificado».",
                        "En «Archivo de Control» adjunta el ZIP que dice _CT_.",
@@ -63,26 +64,33 @@ PASOS_EXCEL = [
 ]
 
 
-def guia_simplificada(exp: dict) -> list[tuple[str, list[tuple[str, str]]]]:
-    """Datos para copiar en el formulario simplificado, por bloque."""
+TIPO_EN_LA_WEB = {"01": "DOC. NACIONAL DE IDENTIDAD"}  # como lo escribe el formulario
+
+
+def guia_simplificada(exp: dict) -> list[tuple[str, list[tuple[str, str, bool]]]]:
+    """El formulario simplificado de SUNAT, campo por campo y en su orden: (etiqueta, valor, es_lista).
+
+    Las listas se eligen; lo demás se copia y se pega.
+    """
     rep, e = exp["representante"], exp["empresa"]
     bf = next(a for a in analizar(exp) if a["califica"])
     s, d = bf["socio"], datos_socio(exp, bf["socio"])
 
-    def persona(p: dict, relacion: str) -> list[tuple[str, str]]:
-        return [("Documento", f"{CATALOGOS['tipo_doc'].get(p['tipo_doc'], '')}, {p['num_doc']}"), ("Nombres y apellidos", p["nombres"].upper()),
-                ("Fecha de nacimiento", corta(p["nacimiento"])), ("Nacionalidad", impresos._pais(p["nacionalidad"])), ("Domicilio", p["domicilio"]),
-                ("Relación con la empresa", CATALOGOS["relacion"].get(relacion, "")), ("Teléfono", p["telefono"]), ("Correo", p["correo"])]
+    def persona(p: dict) -> list[tuple[str, str, bool]]:
+        pais = "PERU" if p["es_residente"] else impresos._pais(p["pais_residencia"])
+        return [("Es Residente", "SI" if p["es_residente"] else "NO", True), ("País de Residencia", pais, True),
+                ("Tipo Documento", TIPO_EN_LA_WEB.get(p["tipo_doc"], CATALOGOS["tipo_doc"].get(p["tipo_doc"], "")), True),
+                ("Número de Documento", plano_doc(p["num_doc"]), False), ("Nombres y Apellidos", p["nombres"].upper().strip(), False)]
 
-    beneficiario = persona(d, s["relacion"]) + [("Estado civil", CATALOGOS["estado_civil"].get(s["estado_civil"], ""))]
+    beneficiario = persona(d) + [("Domicilio", d["domicilio"].strip(), False), ("Estado Civil", CATALOGOS["estado_civil"].get(s["estado_civil"], ""), True)]
     if s["estado_civil"] in ("02", "05"):
-        beneficiario += [("Documento del cónyuge", s["doc_conyuge"]), ("Régimen patrimonial", CATALOGOS["regimen"].get(s["regimen"], ""))]
-    participacion = [("Tipo de propiedad", "Directa"), ("Tipo de valor", CATALOGOS["tipo_valor"].get(s["tipo_valor"], "")),
-                     ("Número de valores", fmt(s["acciones"])), ("Porcentaje", fmt(bf["directo"])), ("Valor nominal", fmt(s["valor_nominal"])),
-                     ("Tipo de acciones", s["tipo_acciones"]), ("Fecha cierta", corta(s["fecha_cierta"])),
-                     ("Lugar de custodia", impresos._pais(s["custodia"])), ("Fecha del formato", corta(s["fecha_formato"]))]
-    return [("Empresa", [("RUC", e["ruc"]), ("Razón social", e["razon_social"]), ("Celular", e["celular"]), ("Correo", e["correo"])]),
-            ("Representante legal", persona(rep, rep["relacion"])), ("Beneficiario final", beneficiario), ("Participación", participacion)]
+        numero = plano_doc(s["doc_conyuge"])
+        tipo = s["pareja"].get("tipo_doc") or ("01" if re.fullmatch(r"\d{8}", numero) else "")
+        beneficiario += [("Tipo Documento Cónyuge", TIPO_EN_LA_WEB.get(tipo, CATALOGOS["tipo_doc"].get(tipo, "El de su documento")), True),
+                         ("Número de Documento Cónyuge", numero, False), ("Régimen Patrimonial", CATALOGOS["regimen"].get(s["regimen"], ""), True)]
+    beneficiario.append(("% Participación PJ o Ente Jurídico", fmt(bf["directo"]), False))
+    return [("Datos Generales", [("Celular", re.sub(r"\s", "", e["celular"]), False), ("Correo Electrónico", e["correo"].strip(), False)]),
+            ("Datos Representante Legal", persona(rep)), ("Beneficiario Final", beneficiario)]
 
 
 def leeme(exp: dict, periodo: str) -> str:
@@ -90,7 +98,7 @@ def leeme(exp: dict, periodo: str) -> str:
     if es_simplificado(exp):
         lineas += ["Hay un solo beneficiario final, residente y con propiedad directa. Se declara en la web, sin Excel.", "", "DATOS PARA COPIAR"]
         for bloque, datos in guia_simplificada(exp):
-            lineas += ["", bloque.upper()] + [f"  {k}: {v}" for k, v in datos]
+            lineas += ["", bloque.upper()] + [f"  {k}: {v}" for k, v, _ in datos]
         lineas.append("")
     else:
         lineas += ["PRIMERO, EN EXCEL"] + [f"{i}. {p}" for i, p in enumerate(PASOS_EXCEL, 1)] + [""]

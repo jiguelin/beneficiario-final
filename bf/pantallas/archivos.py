@@ -27,10 +27,15 @@ def mostrar() -> None:
         if not st.toggle("Ver los archivos de esta declaración"):
             return
     _formatos(exp)
-    _generar(exp, toca, hoy)
+    simple = es_simplificado(exp)
+    if simple:
+        _simplificado(exp, toca, hoy)
+    else:
+        _generar(exp, toca, hoy)
     if toca["periodo"]:
-        _subir(exp, toca)
-        _constancia(exp, toca)
+        if not simple:
+            _subir(exp, toca)
+        _constancia(exp, toca, 3 if simple else 4)
 
 
 # ── 1. Formatos para firmar ───────────────────────────────────────────────────
@@ -40,7 +45,8 @@ def _formatos(exp: dict) -> None:
     if not declara:
         st.write("Cuando haya socios con su porcentaje, aquí salen los formatos para que los firmen.")
         return
-    st.write("Cada beneficiario firma el suyo ante notario y lo entrega a la empresa. Esa fecha va en la declaración. Lo que falte sale en blanco para llenarlo a mano.")
+    fecha = "No se sube a SUNAT." if es_simplificado(exp) else "Esa fecha va en la declaración."
+    st.write(f"Cada beneficiario firma el suyo ante notario y lo entrega a la empresa. {fecha} Lo que falte sale en blanco para llenarlo a mano.")
     salida = io.BytesIO()
     with zipfile.ZipFile(salida, "w", zipfile.ZIP_DEFLATED) as z:
         for s in declara:
@@ -50,18 +56,17 @@ def _formatos(exp: dict) -> None:
 
 
 # ── 2. Paquete ────────────────────────────────────────────────────────────────
-def _generar(exp: dict, toca: dict, hoy) -> None:
-    st.subheader("2. Archivos para SUNAT")
+def _sin_pendientes(exp: dict, toca: dict, hoy) -> bool:
+    """Muestra lo que falta o las alertas sin revisar. True si ya se puede seguir."""
     faltan = bloqueos(exp, hoy)
     if faltan:
         with st.container(border=True):
-            st.markdown("**Todavía no se puede generar. Falta resolver esto:**")
+            st.markdown("**Antes falta resolver esto:**")
             st.markdown("\n".join(f"- {ui.md(f)}" for f in faltan))
             if st.button("Ir a Revisión", icon=":material/arrow_back:"):
                 st.session_state.paso = sesion.PASOS[2]
                 st.rerun()
-        return
-    simple = es_simplificado(exp)
+        return False
     lista = cambios(exp["declarado_antes"], foto(exp))
     if lista and toca["tipo"] != "original":
         with st.expander(f"Qué cambia respecto a la declaración anterior ({len(lista)})", expanded=True):
@@ -76,38 +81,60 @@ def _generar(exp: dict, toca: dict, hoy) -> None:
                 sesion.cambio(f"Revisó {len(alertas)} alerta(s) antes de generar")
                 sesion.refrescar()
                 st.rerun()
+        return False
+    return True
+
+
+def _simplificado(exp: dict, toca: dict, hoy) -> None:
+    """Los datos en el mismo orden del formulario web, cada uno con su botón de copiar."""
+    st.subheader("2. Llenar el formulario simplificado")
+    if not _sin_pendientes(exp, toca, hoy):
+        return
+    st.markdown("\n".join(f"{i}. {ui.md(p)}" for i, p in enumerate(paquete.pasos_sol(exp, toca["periodo"]), 1)))
+    st.caption("Los campos están en el mismo orden que en SUNAT. Usa el botón de la derecha para copiar cada dato; las listas se eligen allá.")
+    for bloque, datos in paquete.guia_simplificada(exp):
+        with st.container(border=True, key=f"guia.{bloque.split()[-1]}", gap="small"):
+            st.markdown(f"**{bloque}**")
+            for etiqueta, valor, es_lista in datos:
+                a, b = st.columns([1, 1.9], vertical_alignment="center")
+                a.markdown(ui.md(etiqueta))
+                if es_lista:
+                    b.markdown(f":gray[Elige:] {ui.md(valor)}")
+                else:
+                    b.code(valor, language=None, wrap_lines=True)
+    listo = st.session_state.get("paquete")
+    if listo:
+        st.download_button("Descargar la guía, el formato y la hoja de sustento", listo["zip"], listo["nombre"], MIME_ZIP, icon=":material/download:")
+    elif st.button("Preparar la carpeta para el archivo de la empresa", icon=":material/folder_zip:", help="La guía, el formato para firmar y la hoja de sustento."):
+        st.session_state.paquete = paquete.armar(exp, sesion.autor(), hoy)
+        st.rerun()
+
+
+def _generar(exp: dict, toca: dict, hoy) -> None:
+    st.subheader("2. Archivos para SUNAT")
+    if not _sin_pendientes(exp, toca, hoy):
         return
     listo = st.session_state.get("paquete")
     if not listo:
-        if simple:
-            st.write("Hay un solo beneficiario, residente y con propiedad directa. Se declara en la web con el formulario simplificado, sin Excel.")
         if st.button("Preparar los archivos", type="primary", icon=":material/folder_zip:"):
-            with st.spinner("Llenando el Excel de SUNAT y comprobando celda por celda…" if not simple else "Preparando la guía…"):
+            with st.spinner("Llenando el Excel de SUNAT y comprobando celda por celda…"):
                 st.session_state.paquete = paquete.armar(exp, sesion.autor(), hoy)
             st.rerun()
         return
     a, b = st.columns(2)
     a.download_button("Descargar el paquete completo", listo["zip"], listo["nombre"], MIME_ZIP, type="primary", icon=":material/download:", width="stretch")
-    if listo["excel"]:
-        b.download_button("Solo el Excel lleno", listo["excel"], "FV3800UtilitarioExcel.xlsm", MIME_XLSM, icon=":material/table_view:", width="stretch",
-                          help="Para reemplazar el Excel en una carpeta del utilitario que ya tienes.")
-        st.caption("El Excel se volvió a abrir después de llenarlo y todas las celdas coinciden con los datos.")
-        with st.expander("Cómo generar los archivos CT y GE en Excel", expanded=True):
-            st.markdown("\n".join(f"{i}. {ui.md(p)}" for i, p in enumerate(paquete.PASOS_EXCEL, 1)))
-            st.caption("SUNAT cifra esos dos archivos con su propio programa, por eso este paso se hace en su Excel, en una PC con Windows.")
-    else:
-        with st.expander("Datos para copiar en el formulario simplificado", expanded=True):
-            for bloque, datos in paquete.guia_simplificada(exp):
-                st.markdown(f"**{bloque}**")
-                st.markdown("| Dato | Valor |\n|---|---|\n" + "\n".join(f"| {k} | {ui.md(v)} |" for k, v in datos))
+    b.download_button("Solo el Excel lleno", listo["excel"], "FV3800UtilitarioExcel.xlsm", MIME_XLSM, icon=":material/table_view:", width="stretch",
+                      help="Para reemplazar el Excel en una carpeta del utilitario que ya tienes.")
+    st.caption("El Excel se volvió a abrir después de llenarlo y todas las celdas coinciden con los datos.")
+    with st.expander("Cómo generar los archivos CT y GE en Excel", expanded=True):
+        st.markdown("\n".join(f"{i}. {ui.md(p)}" for i, p in enumerate(paquete.PASOS_EXCEL, 1)))
+        st.caption("SUNAT cifra esos dos archivos con su propio programa, por eso este paso se hace en su Excel, en una PC con Windows.")
 
 
 # ── 3. Subir a SOL ────────────────────────────────────────────────────────────
 def _subir(exp: dict, toca: dict) -> None:
     st.subheader("3. Subir a SUNAT")
     st.markdown("\n".join(f"{i}. {ui.md(p)}" for i, p in enumerate(paquete.pasos_sol(exp, toca["periodo"]), 1)))
-    if es_simplificado(exp):
-        return
     with st.expander("Comprobar los archivos CT y GE antes de subirlos"):
         st.caption("Mira que sean de esta empresa, de este periodo y de la misma generación. No se guardan.")
         archivos = st.file_uploader("Los dos ZIP que generó el Excel", type="zip", accept_multiple_files=True, key=f"ctge.{exp['id']}")
@@ -117,8 +144,8 @@ def _subir(exp: dict, toca: dict) -> None:
 
 
 # ── 4. Constancia ─────────────────────────────────────────────────────────────
-def _constancia(exp: dict, toca: dict) -> None:
-    st.subheader("4. Guardar la constancia")
+def _constancia(exp: dict, toca: dict, numero: int) -> None:
+    st.subheader(f"{numero}. Guardar la constancia")
     st.write("Con el número de orden la empresa queda como presentada, y la app parte de aquí si después hay un cambio.")
     with st.form(f"constancia.{exp['id']}", border=True):
         a, b = st.columns(2)

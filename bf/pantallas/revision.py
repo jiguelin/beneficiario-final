@@ -92,6 +92,11 @@ def _que_falta(exp: dict) -> None:
             st.markdown("**Falta**")
             for linea in en_palabras(exp, faltan):
                 st.markdown(ui.md(linea))
+    if para_formato := [h for h in hallazgos if h["nivel"] == "formato"]:
+        with st.expander("Para el formato firmado", expanded=False):
+            st.caption("El formulario simplificado no pide estos datos. Son del formato que firma el beneficiario; lo que falte sale en blanco para llenarlo a mano.")
+            for linea in en_palabras(exp, para_formato):
+                st.markdown(ui.md(linea))
     if alertas:
         with st.container(border=True):
             st.markdown(f"**Alertas: {len(alertas)}**")
@@ -233,7 +238,7 @@ def _socio(exp: dict, s: dict, a: dict) -> None:
         return
     if exp["empresa"]["tipo"] == "EIRL" and not s["acciones"]:
         st.caption("Una E.I.R.L. no tiene acciones. Lo práctico es poner como derechos el capital de la escritura, con valor nominal de S/ 1. "
-                   "SUNAT pide el dato, pero no explica cómo llenarlo en una E.I.R.L.")
+                   "Va en el formato que firma el titular; el formulario simplificado no lo pide.")
     x, y, z = st.columns(3)
     with x:
         ui.numero(sid, "acciones", nombre_valores(s["tipo_valor"]),
