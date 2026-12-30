@@ -4,6 +4,7 @@ from __future__ import annotations
 import streamlit as st
 
 from .. import sesion, ui
+from ..modelo import forma_de_presentar
 from ..parametros import PARAMETROS, enlace
 from ..reglas import (ETIQUETA_SUMA, FIN_NUEVAS, INICIO_NUEVAS, SITUACIONES, UIT, a_fecha, calcular_ingresos, corta, estado_plazo,
                       fechas_vencimiento, larga, multa, nombre_periodo, partes, que_me_toca, tramo_anterior, tramos)
@@ -21,6 +22,8 @@ def mostrar() -> None:
     with derecha:
         toca = que_me_toca(exp, hoy)
         _resultado(exp, toca, hoy)
+        if toca["periodo"] and not presentada(exp, toca):
+            ui.presentacion(forma_de_presentar(exp))
         _explicaciones(exp, toca)
 
 
@@ -172,6 +175,9 @@ def _resultado(exp: dict, toca: dict, hoy) -> None:
         st.warning(ui.md(a))
     if toca["tipo"] != "actualizacion":
         ui.casilla_suelta("buen_contribuyente", "Es buen contribuyente", "Tiene un vencimiento propio, el último día del cronograma.")
+        if exp["buen_desde"]:
+            st.caption(f"Lo dice su Ficha RUC, desde el {corta(exp['buen_desde'])}." if exp["buen_contribuyente"] else
+                       f":orange[Su Ficha RUC dice que lo es desde el {corta(exp['buen_desde'])}.]")
     if ruc and toca["tipo"] != "actualizacion" and not fechas_vencimiento(periodo)[1] and partes(periodo)[0] >= 2025:
         st.caption("SUNAT aún no publica el cronograma de ese mes en la app; la fecha sale de la regla de los días hábiles 11 a 17.")
     if plazo["abierto"] and plazo["vence"] and plazo["dias"] < 0 and toca["tipo"] != "sustitutoria":

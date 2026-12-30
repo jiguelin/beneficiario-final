@@ -23,7 +23,7 @@ def _armar(piezas) -> bytes:
     return b.getvalue()
 
 
-def ficha_ruc() -> bytes:
+def ficha_ruc(buen_desde: str = "") -> bytes:
     datos = [["Información General del Contribuyente", "", ""], ["Apellidos y Nombres ó Razón Social", ":", RAZON],
              ["Tipo de Contribuyente", ":", "39-SOCIEDAD ANONIMA CERRADA"], ["Fecha de Inscripción", ":", "10/05/2019"],
              ["Teléfono Móvil 1", ":", "1 - 900000001"], ["Correo Electrónico 1", ":", "EMPRESA@EJEMPLO.PE"]]
@@ -36,7 +36,8 @@ def ficha_ruc() -> bytes:
     vinc = [["Otras Personas Vinculadas"] + [""] * 6, enc,
             ["DOC.\nNACIONAL\n-70000001", "PRUEBA INVENTADA ANA", "SOCIO", "12/03/1985", "30/04/2019", "-", "95.000000000"], enc,
             ["DOC.\nNACIONAL\n-70000002", "MUESTRA EJEMPLO LUIS", "SOCIO", "01/07/1982", "30/04/2019", "-", "5.000000000"]]
-    return _armar([Paragraph(f"FICHA RUC : {RUC}", P), Paragraph(RAZON, P), Spacer(1, 8), _tabla(datos, [200, 10, 320]), Spacer(1, 8),
+    buen = [Paragraph(f"Incorporado al Régimen de Buenos Contribuyentes (D. Leg 912) a partir del {buen_desde}", P)] if buen_desde else []
+    return _armar([Paragraph(f"FICHA RUC : {RUC}", P), Paragraph(RAZON, P), *buen, Spacer(1, 8), _tabla(datos, [200, 10, 320]), Spacer(1, 8),
                    _tabla(rep, [80, 130, 90, 70, 90, 75]), Spacer(1, 8), _tabla(vinc, [65, 130, 60, 65, 65, 45, 75])])
 
 

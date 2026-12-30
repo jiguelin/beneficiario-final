@@ -7,7 +7,7 @@ from __future__ import annotations
 import re
 from datetime import date
 
-from .modelo import (CAMPOS_PERSONA, ETIQUETAS, MINIMO, TIPOS_EMPRESA, analizar, cambios, datos_socio, fmt, foto, nombre_corto, nombre_de,
+from .modelo import (CAMPOS_PERSONA, ETIQUETAS, MINIMO, TIPOS_EMPRESA, accionistas, analizar, cambios, datos_socio, fmt, foto, nombre_corto, nombre_de,
                      plano, plano_doc, porcentaje_por_socio)
 from .reglas import a_fecha, corta, corte, estado_plazo, nombre_periodo, que_me_toca, ruc_valido, vencimiento
 
@@ -105,7 +105,7 @@ def _comparten_apellidos(exp: dict, s: dict, t: dict, porcentajes: dict) -> bool
 
 def _pareja_o_parientes(h: Hallazgos, exp: dict, s: dict, t: dict, porcentajes: dict) -> None:
     """Los porcentajes de cónyuges y parientes se suman. Avisa si nadie lo ha indicado."""
-    if _son_parientes(s, t) or _son_parientes(t, s):
+    if _son_parientes(s, t) or _son_parientes(t, s) or s["sin_acciones"] or t["sin_acciones"]:
         return
     if _esposos(exp, s, t):
         bajos = [(x, y) for x, y in ((s, t), (t, s)) if (porcentajes.get(x["id"]) or 100) < MINIMO]
@@ -118,6 +118,12 @@ def _pareja_o_parientes(h: Hallazgos, exp: dict, s: dict, t: dict, porcentajes: 
     elif _comparten_apellidos(exp, s, t, porcentajes):
         h.nota("socios", f"{nombre_corto(exp, s)} y {nombre_corto(exp, t)} comparten apellidos. Si son parientes, sus porcentajes se suman. "
                          "Puedes indicarlo en la ficha de cada socio.")
+
+
+def _hermano_de_la_pareja(exp: dict, s: dict, t: dict) -> bool:
+    """¿Tiene los dos apellidos de la pareja de t? Solo es una pista."""
+    a, b = plano(datos_socio(exp, s)["nombres"]).split(), plano(t["conyuge"]).split()
+    return t["estado_civil"] in ("02", "05") and len(a) > 2 and len(b) > 2 and a[-2:] == b[-2:] and a != b
 
 
 def _socios(h: Hallazgos, exp: dict, periodo: str | None, hoy: date) -> None:
@@ -137,9 +143,9 @@ def _socios(h: Hallazgos, exp: dict, periodo: str | None, hoy: date) -> None:
     for i, s in enumerate(socios):
         for t in socios[i + 1:]:
             _pareja_o_parientes(h, exp, s, t, porcentajes)
-    if tipo == "EIRL" and len(socios) != 1:
-        h.revisar("socios", f"Una E.I.R.L. tiene un solo titular y aquí hay {len(socios)}.")
-    if tipo in ("SAC", "SA", "SRL") and len(socios) == 1:
+    if tipo == "EIRL" and len(accionistas(exp)) != 1:
+        h.revisar("socios", f"Una E.I.R.L. tiene un solo titular y aquí hay {len(accionistas(exp))}.")
+    if tipo in ("SAC", "SA", "SRL") and len(accionistas(exp)) == 1:
         h.revisar("socios", f"Una {TIPOS_EMPRESA[tipo]} tiene por lo menos 2 socios y aquí hay uno. Revisa si falta alguien.")
     documentos = [datos_socio(exp, s)["num_doc"] for s in socios if datos_socio(exp, s)["num_doc"]]
     for repetido in {d for d in documentos if documentos.count(d) > 1}:
@@ -155,9 +161,16 @@ def _socios(h: Hallazgos, exp: dict, periodo: str | None, hoy: date) -> None:
             else:
                 h.revisar(s["id"], f"{quien} es una empresa. Revisa si alguno de los otros socios también participa en ella.")
             continue
+        if s["sin_acciones"] and not a["califica"]:
+            h.falta(s["id"], f"{quien} no tiene acciones y su pareja no llega a 10%: no se declara. Quítala de la lista.")
+            continue
         if not a["califica"]:
             if porcentajes.get(s["id"]) in (None, 0):
                 h.falta(s["id"], f"Falta el número de acciones o el porcentaje de {quien}.", "acciones")
+            elif cunado := next((t for t in socios if t is not s and _hermano_de_la_pareja(exp, s, t)), None):
+                h.nota(s["id"], f"{quien} tiene los mismos apellidos que {cunado['conyuge'].title()}, pareja de {nombre_corto(exp, cunado)}. Si son hermanos, "
+                                f"con {nombre_corto(exp, cunado)} son cuñados: segundo grado de afinidad. SUNAT suma afinidad solo hasta el primero, "
+                                f"así que su {fmt(a['directo'])}% no se suma y no se declara.")
             elif not any(_esposos(exp, s, t) for t in socios if t is not s):
                 h.nota(s["id"], f"{quien} tiene {fmt(a['directo'])}% y no se declara. Si es cónyuge, conviviente o pariente de otro "
                                 "socio, márcalo: sus porcentajes se suman.")
@@ -166,7 +179,8 @@ def _socios(h: Hallazgos, exp: dict, periodo: str | None, hoy: date) -> None:
             _persona(h, s, s["id"], hoy)
         elif not s["relacion"]:
             h.falta(s["id"], "Falta: relación con la empresa.", "relacion")
-        for campo in ("estado_civil", "acciones", "valor_nominal", "tipo_acciones", "fecha_cierta", "custodia", "fecha_formato"):
+        for campo in ("estado_civil", "fecha_formato") if s["sin_acciones"] else \
+                ("estado_civil", "acciones", "valor_nominal", "tipo_acciones", "fecha_cierta", "custodia", "fecha_formato"):
             if not s.get(campo):
                 h.falta(s["id"], f"Falta: {ETIQUETAS[campo].lower()}.", campo)
         if s["estado_civil"] in ("02", "05"):
@@ -211,13 +225,18 @@ def _socios(h: Hallazgos, exp: dict, periodo: str | None, hoy: date) -> None:
 
 
 def _capital(h: Hallazgos, exp: dict, porcentajes: dict) -> None:
-    socios = exp["socios"]
+    socios = accionistas(exp)
     con_acciones = all((s.get("acciones") or 0) > 0 for s in socios)
     total = sum(p or 0 for p in porcentajes.values())
     if con_acciones:
+        leidos = [s.get("porcentaje") for s in socios]
+        incompleto = all(leidos) and sum(leidos) < 99.9
+        if incompleto:  # el Excel anterior solo trae a quienes se declararon
+            h.revisar("socios", f"Los porcentajes de los documentos suman {fmt(sum(leidos))}%: falta un socio que no se declaró por tener menos de 10%. "
+                                "Agrégalo, o los porcentajes que calcula la app saldrán más altos.")
         for s in socios:
             leido = s.get("porcentaje")
-            if leido and abs(leido - porcentajes[s["id"]]) > 0.0005:
+            if not incompleto and leido and abs(leido - porcentajes[s["id"]]) > 0.0005:
                 h.nota(s["id"], f"{nombre_corto(exp, s)}: el documento dice {fmt(leido)}% y con las acciones sale {fmt(porcentajes[s['id']])}%. "
                                 "La app usa el que sale de las acciones.")
         capital = sum(s["acciones"] * (s.get("valor_nominal") or 0) for s in socios)
@@ -226,7 +245,7 @@ def _capital(h: Hallazgos, exp: dict, porcentajes: dict) -> None:
         for c in exp["capitales"]:
             if c["valor"] and abs(c["valor"] - capital) > max(1, c["valor"] * 0.001):
                 h.revisar("socios", f"Las acciones suman S/ {capital:,.2f} y el capital en {c['doc']} es S/ {c['valor']:,.2f}.", "acciones")
-    elif total and abs(total - 100) > 0.01 and all(p for p in porcentajes.values()):
+    elif total and abs(total - 100) > 0.01 and all(porcentajes[s["id"]] for s in socios):
         h.falta("socios", f"Los porcentajes suman {fmt(total)}%, no 100%.")
 
 

@@ -6,7 +6,7 @@ from collections.abc import Callable
 from datetime import date
 
 from . import lectores
-from .modelo import fusionar, iguales
+from .modelo import anotar_buen_contribuyente, fusionar, iguales
 
 # Primero los documentos con los datos más completos y vigentes. La copia literal va al final: muestra a los fundadores.
 PRIORIDAD = ["excel_3800", "ficha_ruc", "matricula", "reporte", "fv710", "fv621", "envio_3800", "archivo_sunat", "formato_bf",
@@ -71,6 +71,8 @@ def aplicar(exp: dict, leidos: list[dict]) -> list[dict]:
     anotados = []
     for x in sorted(leidos, key=orden):
         lectura = x["lectura"]
+        if x["huella"] in conocidos:
+            anotar_buen_contribuyente(exp, lectura)  # las fichas leídas antes de que la app mirara este dato
         if lectura["tipo"] in SIN_DATOS or x["huella"] in conocidos:
             continue
         nombre = _nombre_unico(exp, x["nombre"], x["carpeta"])

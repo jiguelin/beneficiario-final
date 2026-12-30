@@ -5,7 +5,8 @@ import streamlit as st
 
 from .. import carga, ia, sesion, ui
 from ..lectores import NOMBRES_TIPO
-from ..modelo import nuevo, titulo
+from ..modelo import (anotar_pareja, anotar_socio_suelto, cambiar_representante, descartar_suelta, nombre_corto, nuevo, pareja_probable,
+                      posibles_parejas, titulo)
 from ..validaciones import pendientes
 
 TIPOS_ARCHIVO = ["pdf", "zip", "jpg", "jpeg", "png", "webp", "xlsm", "xlsx", "txt"]
@@ -178,8 +179,55 @@ def mostrar() -> None:
             st.markdown(f":{'green' if d['listo'] else 'gray'}[:material/{'check_circle' if d['listo'] else 'radio_button_unchecked'}:] **{d['nombre']}**  \n{d['para']}")
         st.caption("Ninguno es obligatorio: todo dato también se puede escribir a mano en «Revisión».")
     with izquierda:
+        if aviso := st.session_state.pop("aviso_pareja", ""):
+            st.success(ui.md(aviso), icon=":material/check_circle:")
+        _quienes_son(exp)
         st.subheader("Documentos leídos")
         _lista(exp)
+
+
+def _quienes_son(exp: dict) -> None:
+    """Un DNI que no es de un socio ni del gerente: casi siempre es de la pareja de un socio."""
+    for i, p in enumerate(exp["personas_sueltas"]):
+        quien = (p.get("nombres") or "").title() or p.get("num_doc")
+        probable = pareja_probable(exp, p)
+        k = f"suelta.{exp['id']}.{st.session_state.vuelta}.{i}"
+        with st.container(border=True):
+            st.markdown(f":orange[:material/help:] **¿Quién es {ui.md(quien)}?**")
+            st.write("No figura como socio ni como gerente.")
+            if probable:
+                socio, pista = probable
+                st.write(ui.md(f"Parece ser la pareja de {nombre_corto(exp, socio)}: {pista}."))
+                if st.button(ui.md(f"Sí, es la pareja de {nombre_corto(exp, socio)}"), key=f"{k}.si", type="primary", icon=":material/check:"):
+                    _es_pareja(exp, i, quien, socio["id"])
+            opciones = {f"pareja.{s['id']}": f"Es la pareja de {nombre_corto(exp, s)}" for s in posibles_parejas(exp, p)}
+            opciones |= {"socio": "Es otro socio, con acciones", "gerente": "Es el nuevo gerente", "nadie": "No va en esta declaración"}
+            a, b = st.columns([2.2, 1], vertical_alignment="bottom")
+            elegido = a.selectbox("Si no lo es, elige qué es en la empresa" if probable else "Elige qué es en la empresa", list(opciones), index=None, key=f"{k}.que",
+                                  placeholder="Elegir", format_func=opciones.get)
+            if b.button("Usar", key=f"{k}.usar", disabled=not elegido, width="stretch"):
+                if elegido.startswith("pareja."):
+                    _es_pareja(exp, i, quien, elegido.split(".", 1)[1])
+                if elegido == "socio":
+                    anotar_socio_suelto(exp, i)
+                elif elegido == "gerente":
+                    exp["personas_sueltas"].pop(i)
+                    cambiar_representante(exp, {c: v for c, v in p.items() if c not in ("doc", "via")}, p["doc"], p["via"])
+                else:
+                    descartar_suelta(exp, i)
+                _listo(f"Indicó quién es {quien}")
+
+
+def _es_pareja(exp: dict, indice: int, quien: str, sid: str) -> None:
+    socio = anotar_pareja(exp, indice, sid)
+    st.session_state.aviso_pareja = f"Los datos de {quien} quedaron en la ficha de {socio}. Confirma el régimen patrimonial en «Revisión»."
+    _listo(f"Anotó a {quien} como pareja de {socio}")
+
+
+def _listo(accion: str) -> None:
+    sesion.cambio(accion)
+    sesion.refrescar()
+    st.rerun()
 
 
 def _lista(exp: dict) -> None:
@@ -206,9 +254,6 @@ def _lista(exp: dict) -> None:
             st.markdown(f"{icono} **Declaraciones mensuales (FV 621)** · {len(mensuales)} archivo{'s' if len(mensuales) != 1 else ''}")
             st.caption(f"Meses de 2024 leídos: {', '.join(sorted(utiles))}." if utiles else
                        ":orange[Ninguna es de 2024. Para definir el tramo se necesitan los meses de 2024.]")
-    for p in exp["personas_sueltas"]:
-        st.warning(f"El documento de {ui.md(p.get('nombres', '').title() or p.get('num_doc'))} no coincide con ningún socio ni con el gerente. "
-                   "Si es socio, agrégalo en «Revisión» con ese número y sus datos se completan solos.")
 
 
 def _errores(d: dict) -> None:

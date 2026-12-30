@@ -11,7 +11,8 @@ from reportlab.lib.styles import ParagraphStyle
 from reportlab.lib.units import mm
 from reportlab.platypus import KeepTogether, Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle
 
-from .modelo import analizar, cambios, datos_socio, fmt, foto, socio_por_id, titulo
+from .modelo import (analizar, cambios, datos_socio, fmt, forma_de_presentar, foto, pareja_declarada, pareja_es_socia, socio_por_id,
+                     titulo)
 from .parametros import CATALOGOS, FUENTES
 from .reglas import ETIQUETA_SUMA, calcular_ingresos, corta, corte, estado_plazo, larga, nombre_periodo
 
@@ -118,6 +119,7 @@ def formato_bf(exp: dict, socio: dict) -> bytes:
         KeepTogether([_banda("2. Beneficiario final por propiedad directa"),
                       _tabla([["Número de acciones, participaciones o derechos", "% de participación", "Valor nominal (S/)", "Tipo de acciones", "Fecha cierta",
                                "Lugar de depósito o custodia"],
+                              ["No corresponde", "", "", "", "", ""] if socio["sin_acciones"] else
                               [fmt(socio["acciones"]), f"{fmt(yo['directo'])}%", fmt(socio["valor_nominal"]), socio["tipo_acciones"],
                                corta(socio["fecha_cierta"]), _pais(socio["custodia"])]], [.2, .15, .13, .2, .14, .18], True)]),
         Spacer(1, 6),
@@ -133,7 +135,7 @@ def formato_bf(exp: dict, socio: dict) -> bytes:
             _tabla([["N.°", "Fecha cierta", "Nombres y apellidos, o razón social", "Valor nominal (S/)", "% directo", "¿Es beneficiario final?"]] +
                    [[str(i + 1), corta(a["socio"]["fecha_cierta"]), datos_socio(exp, a["socio"])["nombres"].upper(),
                      f"{(a['socio']['acciones'] or 0) * (a['socio']['valor_nominal'] or 0):,.2f}", f"{fmt(a['directo'])}%", "Sí" if a["califica"] else "No"]
-                    for i, a in enumerate(analisis)], [.06, .14, .38, .16, .11, .15], True),
+                    for i, a in enumerate(x for x in analisis if not x["socio"]["sin_acciones"])], [.06, .14, .38, .16, .11, .15], True),
             Spacer(1, 3), P("3.2.2 Cadena de titularidad y 3.3 Datos de personas jurídicas intermediarias: no corresponde.", CHICO)]),
         Spacer(1, 6), _banda("4. Beneficiario final por control"), _tabla([["Tipo de control", "No corresponde"]], [.32, .68]),
         Spacer(1, 6), _banda("5. Beneficiario final de un ente jurídico"), _tabla([["Calidad que ostenta", "No corresponde"]], [.32, .68]),
@@ -159,6 +161,8 @@ def hoja_sustento(exp: dict, toca: dict, alertas: list[dict], autor: str, hoy: d
              ["Periodo declarado", f"{periodo} ({nombre_periodo(periodo)})"], ["Tipo", TIPO_DECLARACION.get(toca["tipo"], "")],
              ["Fecha de corte", f"{larga(corte(periodo))}. Se declara a los socios de ese día."],
              ["Vencimiento", f"{larga(plazo['vence'])}. {situacion} al {corta(hoy)}."]]
+    forma = forma_de_presentar(exp)
+    filas.append(["Cómo se presenta", f"{forma['titulo']}. {forma['motivo']}"])
     if exp["orden_anterior"] and toca["tipo"] in ("sustitutoria", "rectificatoria"):
         filas.append(["N.° de orden anterior", exp["orden_anterior"]])
     piezas = [P("Hoja de sustento", TITULO), P("Declaración de beneficiario final, Formulario Virtual 3800", SUBTITULO), _tabla(filas, [.24, .76]),
@@ -185,8 +189,13 @@ def hoja_sustento(exp: dict, toca: dict, alertas: list[dict], autor: str, hoy: d
                                  f"{CATALOGOS['relacion_titular'].get(p['relacion'], 'parentesco').lower()}. " +
                                  ("Se agregó la fila de propiedad indirecta por parentesco." if p["fila"] else
                                   "No se agregó fila por parentesco: cada uno se declara por su propiedad directa."))
+        s = a["socio"]
+        if a["califica"] and s["estado_civil"] in ("02", "05") and s["doc_conyuge"] and not s["sin_acciones"] and not pareja_es_socia(exp, s) \
+                and not pareja_declarada(exp, s):
+            criterios.append(f"La pareja de {datos_socio(exp, s)['nombres'].title()} no tiene acciones a su nombre. Se consigna su documento y el régimen "
+                             "patrimonial en los datos del socio, y no se declara como otro beneficiario final.")
     lista = cambios(exp["declarado_antes"], foto(exp))
-    for rotulo, textos in (("Criterio sobre parientes", criterios), ("Qué cambió desde la declaración anterior", lista),
+    for rotulo, textos in (("Criterio sobre parientes y pareja", criterios), ("Qué cambió desde la declaración anterior", lista),
                            ("Alertas revisadas por quien preparó", [h["texto"] for h in alertas])):
         if textos:
             piezas += [P(rotulo, APARTADO)] + [P("• " + esc(t)) for t in textos]

@@ -64,6 +64,14 @@ def tarjeta(color: str, grande: str, lineas: list[str]) -> None:
     st.html(f'<div class="bf-toca" style="--bf:{color}"><div class="grande">{escape(grande)}</div>{cuerpo}</div>')
 
 
+def presentacion(forma: dict) -> None:
+    """Formulario simplificado o Excel, con el motivo."""
+    icono = {True: "bolt", False: "table_view", None: "hourglass_empty"}[forma["simple"]]
+    with st.container(border=True):
+        st.markdown(f":material/{icono}: **Cómo se presenta: {forma['titulo'][0].lower() + forma['titulo'][1:] if forma['simple'] is not None else 'por definir'}**")
+        st.write(md(forma["motivo"]))
+
+
 MARCA = ":orange[●]"  # dato por confirmar
 ROJO, VERDE, GRIS, AMBAR = "#c0392b", "#1e8449", "#5d6d7e", "#b9770e"
 

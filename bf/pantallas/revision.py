@@ -4,8 +4,8 @@ from __future__ import annotations
 import streamlit as st
 
 from .. import sesion, ui
-from ..modelo import (ETIQUETAS, TIPOS_EMPRESA, agregar_socio, analizar, escribir_a_mano, fmt, nombre_corto,
-                      nombre_de, objeto_de, resolver, socio_por_id)
+from ..modelo import (ETIQUETAS, TIPOS_EMPRESA, accionistas, agregar_socio, analizar, declarar_pareja, escribir_a_mano, fmt, forma_de_presentar,
+                      nombre_corto, nombre_de, objeto_de, pareja_declarada, pareja_es_socia, resolver, socio_por_id)
 from ..parametros import CATALOGOS, enlace
 from ..reglas import a_fecha, corta
 from ..validaciones import clave_hallazgo, en_palabras, pendientes, revisar
@@ -194,8 +194,9 @@ def _socios(exp: dict) -> None:
             respuesta = ":green[Sí]" if a["califica"] else ":gray[No]"
             filas += f"| {ui.md(nombre_corto(exp, a['socio']))} | {ui.con_miles(a['socio']['acciones'])} | {fmt(a['directo'])} | {respuesta}. {a['motivo']} |\n"
         st.markdown(filas)
-        if all((s["acciones"] or 0) > 0 for s in exp["socios"]):
+        if all((s["acciones"] or 0) > 0 for s in accionistas(exp)):
             st.caption("El porcentaje se calcula con las acciones, hasta 3 decimales.")
+        ui.presentacion(forma_de_presentar(exp))
     for a in analisis:
         s = a["socio"]
         with st.expander(f"{ui.md(nombre_corto(exp, s))} · {fmt(a['directo']) or '0'}%", expanded=len(analisis) <= 2):
@@ -226,7 +227,10 @@ def _socio(exp: dict, s: dict, a: dict) -> None:
     else:
         _persona(sid, con_relacion=False)
     if not s["es_empresa"]:
-        _familia(exp, s)
+        _familia(exp, s, a)
+    if s["sin_acciones"]:
+        _solo_pareja(exp, s)
+        return
     x, y, z = st.columns(3)
     with x:
         ui.numero(sid, "acciones", {"02": "Participaciones", "03": "Derechos"}.get(s["tipo_valor"], "Acciones"), "Cuántas tiene.")
@@ -264,7 +268,38 @@ def _socio(exp: dict, s: dict, a: dict) -> None:
         _quitar(exp, s)
 
 
-def _familia(exp: dict, s: dict) -> None:
+def _solo_pareja(exp: dict, s: dict) -> None:
+    """Ficha de la pareja que se declara por propiedad indirecta: no tiene acciones propias."""
+    x, y, z = st.columns(3, vertical_alignment="bottom")
+    with x:
+        ui.lista(s["id"], "relacion", "relacion", ayuda="Qué es en la empresa. Si no tiene cargo ni acciones, «Tercero No Vinculado» u «Otros».")
+    with y:
+        ui.fecha(s["id"], "fecha_formato", ayuda="Cuándo entregó a la empresa su formato firmado. " + ui.EXPLICA["formato"])
+    with z:
+        _quitar(exp, s)
+    st.caption("No tiene acciones a su nombre. En el Excel sale con las acciones de su pareja, como propiedad indirecta por parentesco.")
+
+
+def _declarar_pareja(exp: dict, s: dict) -> None:
+    """¿Se declara también a la pareja que no es socia? La norma se puede leer de las dos maneras; decide el contador."""
+    if pareja_es_socia(exp, s) or s["sin_acciones"]:
+        return
+    if pareja_declarada(exp, s):
+        st.caption("Su pareja también se declara, por propiedad indirecta. Tiene su propia ficha en esta lista.")
+        return
+    with st.popover("¿Se declara también a su pareja?", icon=":material/family_restroom:"):
+        st.markdown("**Lo que siempre va:** su documento y el régimen patrimonial, dentro de los datos del socio.")
+        st.markdown(f"**Lo que es criterio del contador:** declararla además como otro beneficiario final. El {enlace('reglamento')} presume propiedad indirecta "
+                    "a través del cónyuge o conviviente, pero SUNAT no explica el caso de quien no tiene acciones a su nombre. La app no la agrega sola.")
+        st.markdown("Si la declaras, habrá más de un beneficiario final: se usa el Excel, no el formulario simplificado, y la pareja también firma su propio formato.")
+        if st.button("Declararla también", key=f"decl.{exp['id']}.{st.session_state.vuelta}.{s['id']}", icon=":material/person_add:"):
+            declarar_pareja(exp, s["id"])
+            sesion.cambio(f"Decidió declarar también a la pareja de {nombre_corto(exp, s)}")
+            sesion.refrescar()
+            st.rerun()
+
+
+def _familia(exp: dict, s: dict, a: dict) -> None:
     x, y, z = st.columns(3)
     with x:
         ui.lista(s["id"], "estado_civil", "estado_civil")
@@ -272,8 +307,11 @@ def _familia(exp: dict, s: dict) -> None:
         with y:
             ui.texto(s["id"], "doc_conyuge", "Documento de la pareja", maximo=15)
         with z:
-            ui.lista(s["id"], "regimen", "regimen", solo=["03"] if s["estado_civil"] == "05" else ["01", "02"])
+            ui.lista(s["id"], "regimen", "regimen", solo=["03"] if s["estado_civil"] == "05" else ["01", "02"],
+                     ayuda="Al casarse rige la sociedad de gananciales, salvo que hayan elegido separación de patrimonios por escritura pública inscrita.")
         ui.texto(s["id"], "conyuge", "Nombre de la pareja", "Solo para el formato que firma. El Excel no lo pide.")
+        if a["califica"] and s["doc_conyuge"]:
+            _declarar_pareja(exp, s)
 
 
 def _parientes(exp: dict, s: dict, a: dict) -> None:
@@ -283,7 +321,8 @@ def _parientes(exp: dict, s: dict, a: dict) -> None:
     if not otros:
         return
     with st.popover(f"Parientes entre los socios{': ' + str(len(s['parientes'])) if s['parientes'] else ''}", icon=":material/family_restroom:"):
-        st.markdown("Si es cónyuge, conviviente o pariente de otro socio, SUNAT suma sus porcentajes para ver si llega a 10%.")
+        st.markdown("Si es cónyuge, conviviente o pariente de otro socio, SUNAT suma sus porcentajes para ver si llega a 10%. "
+                    "Cuenta hasta hermanos, abuelos y nietos, y los padres e hijos de la pareja. Los cuñados no.")
         codigos = {c: n for c, n in CATALOGOS["relacion_titular"].items() if c <= "08"}
         for t in otros:
             actual = next((p for p in s["parientes"] if p["socio"] == t["id"]), None)

@@ -241,6 +241,8 @@ def leer_ficha_ruc(datos: bytes) -> dict:
                 emp["razon_social"] = a
     tipo = emp.get("tipo", "")
     lectura = {"tipo": "ficha_ruc", "via": "texto", "empresa": emp, "socios": [], "avisos": []}
+    if buen := re.search(r"INCORPORADO AL REGIMEN DE BUENOS CONTRIBUYENTES.{0,40}?A PARTIR DEL (\d{2}/\d{2}/\d{4})", plano(primera)):
+        lectura["buen_contribuyente"] = _iso(buen.group(1))
 
     def persona(d: dict) -> dict:
         p = {"tipo_doc": d["tipo_doc"], "num_doc": d["num_doc"], "nombres": nombres_primero(d["apellidos_nombres"]),
@@ -549,7 +551,9 @@ def leer_excel_3800(datos: bytes) -> dict:
         if f["C"] == "01":
             lectura["representante"] = p
         elif f["C"] == "02" and f["R"] == "02" and f["U"]:
-            lectura.setdefault("parentescos", []).append({"num_doc": f["F"], "relacion": f["S"], "num_doc_titular": f["U"]})
+            p.update({k: v for k, v in {"estado_civil": f["O"], "doc_conyuge": f["P"], "regimen": f["Q"],
+                                        "fecha_formato": _fecha_excel(f["AF"])}.items() if v})
+            lectura.setdefault("parentescos", []).append({"num_doc": f["F"], "relacion": f["S"], "num_doc_titular": f["U"], "persona": p})
         elif f["C"] == "02" and f["R"] in ("", "01"):
             p.update({k: v for k, v in {
                 "estado_civil": f["O"], "doc_conyuge": f["P"], "regimen": f["Q"], "tipo_valor": f["Y"],
@@ -559,11 +563,12 @@ def leer_excel_3800(datos: bytes) -> dict:
             lectura["socios"].append(p)
         else:
             lectura["avisos"].append(f"La fila {r - 7} usa un rol o un tipo de propiedad que esta versión no arma. Revísala a mano.")
-    rep = lectura.get("representante", {})
+    rep, directos = lectura.get("representante", {}), {x["num_doc"] for x in lectura["socios"]}
+    indirectos = {x["num_doc"]: x["persona"] for x in lectura.get("parentescos", []) if x["num_doc"] not in directos}
     lectura["declarado"] = {
         "periodo": periodo, "representante": {"num_doc": rep.get("num_doc", ""), "nombres": rep.get("nombres", "")},
         "socios": [{k: x.get(k, "") for k in ("num_doc", "nombres", "porcentaje", "domicilio", "estado_civil")}
-                   for x in lectura["socios"]]}
+                   for x in [*lectura["socios"], *indirectos.values()]]}
     return lectura
 
 
