@@ -50,7 +50,7 @@ Todo está en `datos/parametros.json`:
 
 Cubre personas jurídicas cuyos socios son personas naturales: primera declaración, actualización, sustitutoria y rectificatoria, con propiedad directa e indirecta por parentesco.
 
-No cubre todavía socios que son empresas (cadena de titularidad), beneficiarios por control o por puesto administrativo superior, ni entes jurídicos. En esos casos la app avisa y no genera el Excel.
+No arma todavía el Excel cuando un socio con 10% o más es una empresa (cadena de titularidad); sí el mensaje para pedir los datos de quienes están detrás. Tampoco cubre a beneficiarios por control o por puesto administrativo superior, ni entes jurídicos. En esos casos la app avisa y no genera el Excel.
 
 SUNAT cifra los archivos CT y GE con su propio programa. La app no lo imita: esos archivos los genera el botón del Excel oficial, en una PC con Windows.
 

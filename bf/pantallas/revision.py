@@ -228,9 +228,15 @@ def _socio(exp: dict, s: dict, a: dict) -> None:
     if s["es_empresa"]:
         x, y = st.columns([1.2, 2.4])
         with x:
-            ui.texto(sid, "num_doc", "RUC", maximo=11)
+            ui.texto(sid, "num_doc", "RUC" if s["es_residente"] else "Número tributario de su país", maximo=30)
         with y:
             ui.texto(sid, "nombres", "Razón social", maximo=150)
+        x, y = st.columns([1.2, 2.4], vertical_alignment="bottom")
+        with x:
+            ui.si_no(sid, "es_residente", "Es empresa peruana")
+        with y:
+            if not s["es_residente"]:
+                ui.lista(sid, "pais_residencia", "paises", "País")
     elif s["es_rep"]:
         st.caption("Es el representante legal: sus datos personales están arriba.")
     else:

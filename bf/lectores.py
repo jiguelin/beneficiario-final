@@ -13,7 +13,7 @@ from xml.etree import ElementTree as ET
 import pdfplumber
 import pypdfium2
 
-from .modelo import nombres_primero, plano, relacion_cargo, relacion_socio, tipo_empresa
+from .modelo import codigo_pais, nombres_primero, parece_empresa, plano, relacion_cargo, relacion_socio, tipo_empresa
 from .parametros import PARAMETROS
 from .reglas import CASILLAS_710, CORTE_DECLARACIONES, RESTA_621, SUMA_621, a_fecha
 
@@ -138,7 +138,9 @@ def _filas(pdf) -> list[tuple]:
 
 def _documento(texto: str) -> tuple[str, str]:
     t = plano(texto)
-    if "CONTRIBUYENTES" in t or t.startswith("RUC"):
+    if re.search(r"NO\W*DOM", t):  # «DOC.TRIB.NO.DOM.SIN.RUC»: número tributario de otro país
+        tipo = "08"
+    elif "CONTRIBUYENTES" in t or t.startswith("RUC"):
         tipo = "06"
     elif "EXTRANJERIA" in t or t.startswith("CE"):
         tipo = "04"
@@ -207,6 +209,10 @@ def leer_ficha_ruc(datos: bytes) -> dict:
             if any(c.startswith("PAIS DE RESIDENCIA") for c in fila_plana):
                 encabezado = "pais"
                 continue
+            if encabezado == "pais" and ultimo is not None:
+                ultimo["pais"] = next((x for x in map(codigo_pais, celdas) if x), "")
+                encabezado = None
+                continue
             if encabezado == "persona" and len(celdas) >= 5 and celdas[0]:
                 tipo, numero = _documento(celdas[0])
                 persona = {"tipo_doc": tipo, "num_doc": numero, "apellidos_nombres": celdas[1], "cargo": celdas[2],
@@ -263,13 +269,16 @@ def leer_ficha_ruc(datos: bytes) -> dict:
         if not vinculo.startswith(("SOCIO", "TITULAR", "ACCIONISTA")):
             continue
         d = persona(s)
-        if s["tipo_doc"] == "06":
+        empresa = s["tipo_doc"] == "06" or (not s["nacimiento"] and (s["tipo_doc"] == "08" or parece_empresa(s["apellidos_nombres"])))
+        if empresa:
             d.update(es_empresa=True, nombres=s["apellidos_nombres"])
             d.pop("nacimiento", None)
+        if s["tipo_doc"] == "08":
+            d.update(es_residente=False, pais_residencia=s.get("pais", ""))
         d["porcentaje"] = s["porcentaje"] if s["porcentaje"] is not None else (100.0 if tipo == "EIRL" else None)
         d["relacion"] = relacion_socio(tipo)
         d["fecha_cierta"] = s.get("desde", "")
-        d["_via"] = {"nombres": "orden", "fecha_cierta": "sugerida", "relacion": "sugerida"}
+        d["_via"] = {"fecha_cierta": "sugerida", "relacion": "sugerida"} | ({} if empresa else {"nombres": "orden"})
         lectura["socios"].append({k: v for k, v in d.items() if v not in (None, "")})
     return lectura
 

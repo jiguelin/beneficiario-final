@@ -70,7 +70,19 @@ def al_dia(exp: dict) -> dict:
     completar(persona_vacia(), exp["representante"])
     for s in exp["socios"]:
         completar(socio_vacio(), s)
+        _corregir_empresa(s)
     return exp
+
+
+def _corregir_empresa(s: dict) -> None:
+    """Una versión anterior guardaba a la empresa extranjera de la Ficha RUC como si fuera una persona con DNI."""
+    if s["es_empresa"] or s["es_rep"] or s["nacimiento"] or s["tipo_doc"] != "01" or len(s["num_doc"]) == 8 or not parece_empresa(s["nombres"]):
+        return
+    palabras = s["nombres"].split()
+    if palabras[0].replace(".", "").upper() in FORMAS_DE_EMPRESA and len(palabras) > 2:
+        s["nombres"] = " ".join(palabras[-2:] + palabras[:-2])  # se había puesto el nombre antes que los apellidos
+    s.update(es_empresa=True, tipo_doc="08", es_residente=False)
+    s["pendientes"] = []
 
 
 def titulo(exp: dict) -> str:
@@ -89,6 +101,24 @@ def mismas_palabras(a: str, b: str) -> bool:
 
 
 PARTICULAS = {"DE", "DEL", "LA", "LAS", "LOS", "SAN", "SANTA", "VDA", "Y"}
+
+
+FORMAS_DE_EMPRESA = set("SRL SA SAC SAA SAS SRLTDA LTDA EIRL LLC LLP LTD LIMITED INC CORP GMBH AG BV NV PLC SL SLU SPA SCA SICAV".split())
+PAIS_EN_ESPANOL = {"ESPANA": "ES", "ESTADOS UNIDOS": "US", "ESTADOS UNIDOS DE AMERICA": "US", "BRASIL": "BR", "REINO UNIDO": "GB", "ALEMANIA": "DE",
+                   "FRANCIA": "FR", "ITALIA": "IT", "SUIZA": "CH", "PAISES BAJOS": "NL", "HOLANDA": "NL", "BELGICA": "BE", "JAPON": "JP", "COREA DEL SUR": "KR",
+                   "REPUBLICA DOMINICANA": "DO", "SUECIA": "SE", "LUXEMBURGO": "LU", "IRLANDA": "IE", "ISLAS CAIMAN": "KY", "SINGAPUR": "SG", "PERU": "PE"}
+
+
+def parece_empresa(nombre: str) -> bool:
+    """«ECCO SUR S.R.L.» sí; una persona no. Sirve cuando el documento no lo dice claro."""
+    palabras = plano(nombre).replace(".", "").replace(",", " ").split()
+    return len(palabras) > 1 and (palabras[-1] in FORMAS_DE_EMPRESA or palabras[0] in FORMAS_DE_EMPRESA)
+
+
+def codigo_pais(nombre: str) -> str:
+    """Código ISO de un país escrito en español o como lo tiene SUNAT. Vacío si no lo reconoce."""
+    n = plano(nombre)
+    return PAIS_EN_ESPANOL.get(n) or next((c for c, x in CATALOGOS["paises"].items() if plano(x) == n), "") if n.strip("- ") else ""
 
 
 def nombres_primero(apellidos_nombres: str) -> str:
@@ -415,12 +445,14 @@ def fusionar(exp: dict, lectura: dict, doc: str) -> list[str]:
                 f"{s.get('nombres', '').title()} es socio fundador, pero los documentos más recientes no lo mencionan. No se agregó.")
             continue
         existente = existente or agregar_socio(exp, bool(s.get("es_empresa")))
+        if s.get("es_empresa"):
+            existente.update(es_empresa=True, es_residente=s.get("es_residente", True))
         if s.get("acciones") or s.get("porcentaje"):
             existente["sin_acciones"] = False
         if lectura.get("tipo") not in existente["fuentes"]:
             existente["fuentes"].append(lectura.get("tipo"))
         for campo, valor in s.items():
-            if campo in ("_via", "es_empresa"):
+            if campo == "_via" or (s.get("es_empresa") and campo in ("es_empresa", "es_residente")):
                 continue
             v = s.get("_via", {}).get(campo, via)
             destino = "rep" if existente["es_rep"] and campo in CAMPOS_PERSONA else existente["id"]
@@ -653,7 +685,7 @@ def analizar(exp: dict) -> list[dict]:
         directo = pct.get(s["id"]) or 0.0
         familia = sum(pct.get(p["socio"]) or 0.0 for p in s["parientes"] if socio_por_id(exp, p["socio"]))
         if s["es_empresa"]:
-            califica, motivo = False, "Es una empresa. Hay que ver quiénes están detrás; eso llega en la versión 2."
+            califica, motivo = False, "Es una empresa: se declara a las personas que están detrás."
         elif s["sin_acciones"]:
             califica = familia >= MINIMO
             motivo = f"No tiene acciones. Se declara por las de su pareja ({fmt(familia)}%)." if califica else "No tiene acciones y su pareja no llega a 10%."
@@ -693,7 +725,7 @@ def forma_de_presentar(exp: dict) -> dict:
             motivo += f" No llega{'n' if len(otros) > 1 else ''} a 10%: {', '.join(otros)}."
         return {"simple": True, "titulo": "Formulario simplificado", "motivo": motivo + " Se llena en la web de SUNAT, sin Excel."}
     if any(s["es_empresa"] for s in exp["socios"]):
-        motivo = "Uno de los socios es una empresa."
+        motivo = "Uno de los socios es una empresa: se declara a las personas que están detrás. La app todavía no arma ese Excel."
     elif len(bf) > 1:
         motivo = f"Hay {len(bf)} beneficiarios finales y el formulario simplificado admite uno solo."
     elif not bf:

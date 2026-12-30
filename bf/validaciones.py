@@ -157,7 +157,7 @@ def _socios(h: Hallazgos, exp: dict, periodo: str | None, hoy: date) -> None:
         if s["es_empresa"]:
             if (a["directo"] or 0) >= MINIMO:
                 h.falta(s["id"], f"{quien} es una empresa con {fmt(a['directo'])}%. Hay que declarar a las personas que están detrás, "
-                                 "con la cadena de titularidad. Esta versión no arma ese archivo.")
+                                 "con la cadena de titularidad. Esta versión no arma ese archivo, pero sí el mensaje para pedir los datos al cliente.")
             else:
                 h.revisar(s["id"], f"{quien} es una empresa. Revisa si alguno de los otros socios también participa en ella.")
             continue

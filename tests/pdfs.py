@@ -23,7 +23,7 @@ def _armar(piezas) -> bytes:
     return b.getvalue()
 
 
-def ficha_ruc(buen_desde: str = "") -> bytes:
+def ficha_ruc(buen_desde: str = "", socia_extranjera: bool = False) -> bytes:
     datos = [["Información General del Contribuyente", "", ""], ["Apellidos y Nombres ó Razón Social", ":", RAZON],
              ["Tipo de Contribuyente", ":", "39-SOCIEDAD ANONIMA CERRADA"], ["Fecha de Inscripción", ":", "10/05/2019"],
              ["Teléfono Móvil 1", ":", "1 - 900000001"], ["Correo Electrónico 1", ":", "EMPRESA@EJEMPLO.PE"]]
@@ -36,6 +36,10 @@ def ficha_ruc(buen_desde: str = "") -> bytes:
     vinc = [["Otras Personas Vinculadas"] + [""] * 6, enc,
             ["DOC.\nNACIONAL\n-70000001", "PRUEBA INVENTADA ANA", "SOCIO", "12/03/1985", "30/04/2019", "-", "95.000000000"], enc,
             ["DOC.\nNACIONAL\n-70000002", "MUESTRA EJEMPLO LUIS", "SOCIO", "01/07/1982", "30/04/2019", "-", "5.000000000"]]
+    if socia_extranjera:  # como la escribe SUNAT cuando la socia es una empresa de otro país
+        vinc = [vinc[0], enc, ["DOC.TRIB.\nNO.DOM.SIN.\nRUC\n-210000000019", "EMPRESA FICTICIA DEL SUR SRL", "SOCIO", "-", "19/09/2024", "-", "99.000000000"],
+                ["", "País de Residencia", "País de Constitución", "", "", "", ""], ["", "URUGUAY", "-", "", "", "", ""], enc,
+                ["DOC.\nNACIONAL\n-70000001", "PRUEBA INVENTADA ANA", "SOCIO", "12/03/1985", "30/04/2019", "-", "1.000000000"]]
     buen = [Paragraph(f"Incorporado al Régimen de Buenos Contribuyentes (D. Leg 912) a partir del {buen_desde}", P)] if buen_desde else []
     return _armar([Paragraph(f"FICHA RUC : {RUC}", P), Paragraph(RAZON, P), *buen, Spacer(1, 8), _tabla(datos, [200, 10, 320]), Spacer(1, 8),
                    _tabla(rep, [80, 130, 90, 70, 90, 75]), Spacer(1, 8), _tabla(vinc, [65, 130, 60, 65, 65, 45, 75])])
