@@ -1,0 +1,180 @@
+"""De los archivos subidos a los expedientes: abrir ZIP, leer, repartir por empresa y mezclar."""
+from __future__ import annotations
+
+import hashlib
+from collections.abc import Callable
+from datetime import date
+
+from . import lectores
+from .modelo import fusionar, iguales
+
+# Primero los documentos con los datos más completos y vigentes. La copia literal va al final: muestra a los fundadores.
+PRIORIDAD = ["excel_3800", "ficha_ruc", "matricula", "reporte", "fv710", "fv621", "envio_3800", "archivo_sunat", "formato_bf",
+             "dni", "copia_literal", "escritura"]
+SIN_DATOS = ("sin_uso", "utilitario")
+
+
+def huella(datos: bytes) -> str:
+    return hashlib.sha256(datos).hexdigest()[:16]
+
+
+def leer_archivos(subidos: list[tuple[str, bytes]], avisar: Callable[[int, int, str], None] | None = None) -> list[dict]:
+    """Abre los ZIP y lee todo lo que tiene texto. Los escaneos quedan con tipo «escaneo»."""
+    archivos = [a for nombre, datos in subidos for a in lectores.expandir(nombre, datos)]
+    leidos = []
+    for i, a in enumerate(archivos):
+        if avisar:
+            avisar(i, len(archivos), a["nombre"])
+        try:
+            lectura = lectores.leer(a["nombre"], a["datos"])
+        except Exception:  # un PDF dañado o con contraseña no debe detener a los demás
+            lectura = {"tipo": "error", "via": "", "avisos": ["No se pudo abrir. Puede estar dañado o tener contraseña."]}
+        leidos.append({**a, "huella": huella(a["datos"]), "lectura": lectura})
+    return leidos
+
+
+def ruc_de(leido: dict) -> str:
+    return (leido["lectura"].get("empresa") or {}).get("ruc", "")
+
+
+def repartir(leidos: list[dict], ruc_abierto: str = "", hay_abierto: bool = False) -> dict[str, list[dict]]:
+    """RUC → documentos. Los que no dicen su RUC (DNI, escaneos) se asignan por carpeta; '' son los que nadie reclama."""
+    grupos: dict[str, list[dict]] = {}
+    por_carpeta: dict[str, set[str]] = {}
+    for x in leidos:
+        ruc = ruc_de(x)
+        if ruc:
+            grupos.setdefault(ruc, []).append(x)
+            ruta = x["carpeta"]
+            while True:  # la carpeta y todas las que la contienen
+                por_carpeta.setdefault(ruta, set()).add(ruc)
+                if not ruta:
+                    break
+                ruta = ruta.rpartition("/")[0]
+    unico = ruc_abierto if hay_abierto else (next(iter(grupos)) if len(grupos) == 1 else "")
+    for x in leidos:
+        if ruc_de(x):
+            continue
+        ruta, destino = x["carpeta"], ""
+        while ruta and not destino:
+            if len(por_carpeta.get(ruta, ())) == 1:
+                destino = next(iter(por_carpeta[ruta]))
+            ruta = ruta.rpartition("/")[0]
+        grupos.setdefault(destino or unico, []).append(x)
+    return grupos
+
+
+def aplicar(exp: dict, leidos: list[dict]) -> list[dict]:
+    """Mezcla los documentos en el expediente, por prioridad. Devuelve lo que se anotó de cada uno."""
+    orden = lambda x: PRIORIDAD.index(x["lectura"]["tipo"]) if x["lectura"]["tipo"] in PRIORIDAD else len(PRIORIDAD)
+    conocidos = {d["huella"] for d in exp["documentos"]}
+    anotados = []
+    for x in sorted(leidos, key=orden):
+        lectura = x["lectura"]
+        if lectura["tipo"] in SIN_DATOS or x["huella"] in conocidos:
+            continue
+        nombre = _nombre_unico(exp, x["nombre"], x["carpeta"])
+        tomado = fusionar(exp, lectura, nombre)
+        entrada = {"nombre": nombre, "tipo": lectura["tipo"], "via": lectura.get("via", ""), "tomado": tomado,
+                   "avisos": list(lectura.get("avisos", [])), "errores": lectura.get("errores", []),
+                   "huella": x["huella"], "fecha": date.today().isoformat()}
+        exp["documentos"].append(entrada)
+        conocidos.add(x["huella"])
+        anotados.append(entrada)
+    return anotados
+
+
+def _nombre_unico(exp: dict, nombre: str, carpeta: str) -> str:
+    """«IGV RENTA MENSUAL.pdf» puede venir 12 veces: se distingue por su carpeta."""
+    usados = {d["nombre"] for d in exp["documentos"]}
+    if nombre not in usados:
+        return nombre
+    if carpeta:
+        nombre = f"{carpeta.rpartition('/')[2]} - {nombre}"
+    base, punto, extension = nombre.rpartition(".")
+    candidato, n = nombre, 2
+    while candidato in usados:
+        candidato, n = f"{base or nombre} ({n}){punto if base else ''}{extension if base else ''}", n + 1
+    return candidato
+
+
+def carpeta_visible(carpeta: str) -> str:
+    """El nombre que dice algo: «CLIENTE UNO», no «FV3800UtilitarioExcel»."""
+    partes = [p for p in carpeta.split("/") if p and not p.lower().startswith("fv3800utilitario")]
+    return partes[-1] if partes else ""
+
+
+def reclamar(sueltos: list[dict], expedientes: list[dict]) -> tuple[dict[str, list[dict]], list[dict]]:
+    """Busca dueño para lo que no venía con RUC: por razón social, o por una persona que ya figura en una sola empresa."""
+    asignados, resto = {}, []
+    for x in sueltos:
+        empresa = x["lectura"].get("empresa") or {}
+        documentos = {p.get("num_doc") for p in x["lectura"].get("personas") or []} - {None, ""}
+        candidatos = []
+        for e in expedientes:
+            suyos = {e["representante"]["num_doc"], *(s["num_doc"] for s in e["socios"]), *(s["doc_conyuge"] for s in e["socios"])} - {""}
+            if (empresa.get("ruc") and empresa["ruc"] == e["empresa"]["ruc"]) or documentos & suyos or \
+                    (empresa.get("razon_social") and e["empresa"]["razon_social"] and iguales("razon_social", empresa["razon_social"], e["empresa"]["razon_social"])):
+                candidatos.append(e["id"])
+        if len(set(candidatos)) == 1:
+            asignados.setdefault(candidatos[0], []).append(x)
+        else:
+            resto.append(x)
+    return asignados, resto
+
+
+def escaneos(leidos: list[dict]) -> list[dict]:
+    return [x for x in leidos if x["lectura"]["tipo"] == "escaneo"]
+
+
+def con_claude(leidos: list[dict], leer_ia: Callable[[list[dict]], list[dict]], agrupar: Callable[[list[dict]], list[list[dict]]],
+               avisar: Callable[[str], None] | None = None) -> list[dict]:
+    """Reemplaza los escaneos por lo que leyó Claude. Si algo falla, el archivo queda anotado con el motivo."""
+    pendientes, salida = escaneos(leidos), [x for x in leidos if x["lectura"]["tipo"] != "escaneo"]
+    for grupo in agrupar(pendientes):
+        if avisar:
+            avisar(", ".join(a["nombre"] for a in grupo))
+        base = {"carpeta": grupo[0]["carpeta"], "datos": b""}
+        try:
+            lecturas = leer_ia(grupo)
+        except Exception as e:
+            motivo = str(e) if type(e).__name__ == "LecturaFallida" else "No se pudo leer. Escribe los datos a mano."
+            salida += [{**a, "lectura": {"tipo": "escaneo", "via": "", "avisos": [motivo]}} for a in grupo]
+            continue
+        vistos = set()
+        for i, lectura in enumerate(lecturas):
+            nombres = lectura.pop("archivos", [])
+            vistos.update(nombres)
+            marca = "".join(a["huella"] for a in grupo if a["nombre"] in nombres) + str(i)
+            salida.append({**base, "nombre": " + ".join(nombres), "huella": huella(marca.encode()), "lectura": lectura})
+        salida += [{**a, "lectura": {"tipo": "escaneo", "via": "", "avisos": ["Claude no reconoció datos en este archivo."]}}
+                   for a in grupo if a["nombre"] not in vistos]
+    return salida
+
+
+# ── Qué documentos faltan ─────────────────────────────────────────────────────
+def que_falta(exp: dict) -> list[dict]:
+    """Lista corta: qué documento conviene subir todavía y para qué."""
+    from .modelo import datos_socio
+    from .reglas import INICIO_NUEVAS, a_fecha, calcular_ingresos
+    tipos, e = {d["tipo"] for d in exp["documentos"]}, exp["empresa"]
+    lista = []
+
+    def pedir(nombre: str, para: str, listo: bool) -> None:
+        lista.append({"nombre": nombre, "para": para, "listo": listo})
+
+    pedir("Ficha RUC", "Datos de la empresa, del gerente y de los socios.", "ficha_ruc" in tipos or bool(e["ruc"] and e["fecha_inscripcion"]))
+    personas = [exp["representante"]] + [datos_socio(exp, s) for s in exp["socios"] if not s["es_rep"] and not s["es_empresa"]]
+    completos = all(p["num_doc"] and p["nacimiento"] and p["domicilio"] for p in personas) and len(personas) > 0 and bool(exp["socios"])
+    pedir("DNI de cada socio y del gerente", "Nombre exacto, nacimiento, estado civil y domicilio.", completos and "dni" in tipos)
+    pedir("Copia literal o escritura", "Acciones, valor nominal y fecha cierta. Si hubo ventas de acciones, también la matrícula.",
+          bool(tipos & {"copia_literal", "escritura", "matricula"}))
+    inscripcion = a_fecha(e["fecha_activacion"]) or a_fecha(e["fecha_inscripcion"])
+    nueva = bool(inscripcion and inscripcion >= INICIO_NUEVAS)
+    if exp["situacion"] in ("", "primera", "otro_periodo") and not nueva and not exp["obligada_antes"]:
+        pedir("Declaración anual 2024, o reporte tributario emitido desde 2025", "Ingresos de 2024: definen qué periodo le toca.",
+              calcular_ingresos(exp["ingresos_2024"])["monto"] is not None or exp["sin_declaraciones_2024"])
+    if exp["situacion"] in ("cambio", "error", "otro_periodo"):
+        pedir("Excel y constancia de la declaración anterior", "Para partir de lo ya declarado y tener el número de orden.",
+              bool(exp["declarado_antes"] or exp["historial"]))
+    return lista

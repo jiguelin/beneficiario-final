@@ -1,0 +1,20 @@
+# claves
+.streamlit/secrets.toml
+.env
+
+# documentos de clientes: nunca van al repositorio
+*.pdf
+*.xlsm
+*.xlsx
+*.docx
+*.jpg
+*.jpeg
+*.png
+*.webp
+Respaldo*.json
+
+# Python
+__pycache__/
+.pytest_cache/
+.ruff_cache/
+.venv/

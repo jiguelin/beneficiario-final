@@ -1,0 +1,201 @@
+"""PDF que acompañan la declaración: el formato que firma cada beneficiario y la hoja de sustento."""
+from __future__ import annotations
+
+import io
+from datetime import date
+
+from reportlab.lib import colors
+from reportlab.lib.enums import TA_CENTER
+from reportlab.lib.pagesizes import A4
+from reportlab.lib.styles import ParagraphStyle
+from reportlab.lib.units import mm
+from reportlab.platypus import KeepTogether, Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle
+
+from .modelo import analizar, cambios, datos_socio, fmt, foto, socio_por_id, titulo
+from .parametros import CATALOGOS, FUENTES
+from .reglas import ETIQUETA_SUMA, calcular_ingresos, corta, corte, estado_plazo, larga, nombre_periodo
+
+AZUL, GRIS, LINEA = colors.HexColor("#1e3a5f"), colors.HexColor("#f1f4f8"), colors.HexColor("#c5ced9")
+ANCHO = A4[0] - 36 * mm
+NORMAL = ParagraphStyle("normal", fontName="Helvetica", fontSize=9, leading=11.5)
+CHICO = ParagraphStyle("chico", parent=NORMAL, fontSize=7.5, leading=9.5, textColor=colors.HexColor("#44505f"))
+TITULO = ParagraphStyle("titulo", fontName="Helvetica-Bold", fontSize=11.5, leading=15, alignment=TA_CENTER, textColor=AZUL)
+SUBTITULO = ParagraphStyle("subtitulo", parent=CHICO, alignment=TA_CENTER, spaceAfter=6)
+SECCION = ParagraphStyle("seccion", fontName="Helvetica-Bold", fontSize=9.5, leading=12, textColor=colors.white)
+APARTADO = ParagraphStyle("apartado", fontName="Helvetica-Bold", fontSize=11, leading=14, textColor=AZUL, spaceBefore=9, spaceAfter=3)
+NEGRITA = ParagraphStyle("negrita", parent=NORMAL, fontName="Helvetica-Bold", fontSize=8.5)
+CENTRO = ParagraphStyle("centro", parent=NORMAL, alignment=TA_CENTER)
+
+
+def esc(texto) -> str:
+    return str(texto if texto not in (None, "") else "").replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+
+
+def P(texto, estilo=NORMAL) -> Paragraph:
+    return Paragraph(texto, estilo)
+
+
+def casilla(marcada: bool) -> str:
+    return '<font face="Helvetica-Bold">[X]</font>' if marcada else "[&nbsp;&nbsp;]"
+
+
+def _banda(texto: str) -> Table:
+    t = Table([[P(esc(texto), SECCION)]], colWidths=[ANCHO])
+    t.setStyle(TableStyle([("BACKGROUND", (0, 0), (-1, -1), AZUL), ("LEFTPADDING", (0, 0), (-1, -1), 6),
+                           ("TOPPADDING", (0, 0), (-1, -1), 3), ("BOTTOMPADDING", (0, 0), (-1, -1), 4)]))
+    return t
+
+
+def _tabla(filas: list[list], anchos: list[float], encabezado: bool = False) -> Table:
+    t = Table([[c if isinstance(c, Paragraph) else P(esc(c), NEGRITA if encabezado and i == 0 else NORMAL) for c in f]
+               for i, f in enumerate(filas)], colWidths=[a * ANCHO for a in anchos],
+              repeatRows=1 if encabezado else 0)
+    estilo = [("GRID", (0, 0), (-1, -1), 0.5, LINEA), ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
+              ("TOPPADDING", (0, 0), (-1, -1), 3), ("BOTTOMPADDING", (0, 0), (-1, -1), 4), ("LEFTPADDING", (0, 0), (-1, -1), 5)]
+    estilo.append(("BACKGROUND", (0, 0), (-1, 0), GRIS) if encabezado else ("BACKGROUND", (0, 0), (0, -1), GRIS))
+    t.setStyle(TableStyle(estilo))
+    return t
+
+
+def _armar(piezas: list, nombre: str, pie: str) -> bytes:
+    salida = io.BytesIO()
+
+    def dibujar_pie(lienzo, doc):
+        lienzo.saveState()
+        lienzo.setFont("Helvetica", 7.5)
+        lienzo.setFillColor(colors.HexColor("#44505f"))
+        lienzo.drawString(18 * mm, 10 * mm, pie[:120])
+        lienzo.drawRightString(A4[0] - 18 * mm, 10 * mm, f"Página {doc.page}")
+        lienzo.restoreState()
+
+    doc = SimpleDocTemplate(salida, pagesize=A4, leftMargin=18 * mm, rightMargin=18 * mm, topMargin=14 * mm, bottomMargin=17 * mm,
+                            title=nombre, author="Contadeus")
+    doc.build(piezas, onFirstPage=dibujar_pie, onLaterPages=dibujar_pie)
+    return salida.getvalue()
+
+
+# ── Formato del beneficiario final (anexo del D.S. 003-2019-EF) ───────────────
+def _pais(codigo: str) -> str:
+    return "PERÚ" if codigo == "PE" else CATALOGOS["paises"].get(codigo, codigo).strip()
+
+
+def formato_bf(exp: dict, socio: dict) -> bytes:
+    d, e = datos_socio(exp, socio), exp["empresa"]
+    analisis = analizar(exp)
+    yo = next(a for a in analisis if a["socio"]["id"] == socio["id"])
+    tipo, civil, regimen = d["tipo_doc"], socio["estado_civil"], socio["regimen"]
+    parientes = [(p, socio_por_id(exp, p["socio"])) for p in socio["parientes"] if socio_por_id(exp, p["socio"])]
+    indirecta = bool(parientes) and yo["familia"] > 0
+    marca = lambda opciones, actual: "&nbsp;&nbsp; ".join(f"{casilla(actual == c)} {n}" for c, n in opciones)
+    raya = "_" * 14
+    piezas = [
+        P("FORMATO DE LA PERSONA NATURAL QUE CALIFICA COMO BENEFICIARIO FINAL", TITULO),
+        P("Literal a) del párrafo 7.1 del artículo 7 del Reglamento del Decreto Legislativo N.° 1372 (D.S. 003-2019-EF)", SUBTITULO),
+        _tabla([["Fecha del formato", corta(socio["fecha_formato"]) or P(f"{'_' * 5} / {'_' * 5} / {'_' * 8}")],
+                ["Persona jurídica a la que se entrega", f"{e['razon_social']}, RUC {e['ruc']}"],
+                ["Condición de beneficiario final",
+                 P(f"{casilla(True)} PPNN - PPJJ, propiedad (literal a del párrafo 4.1)<br/>{casilla(False)} PPNN - PPJJ, control (literal b)<br/>"
+                   f"{casilla(False)} PPNN - PPJJ, puesto administrativo superior (literal c)<br/>{casilla(False)} PPNN - Ente jurídico")]], [.32, .68]),
+        Spacer(1, 6), _banda("1. Datos de identificación de la persona natural"),
+        _tabla([
+            ["a) Nombres y apellidos completos", d["nombres"].upper()],
+            ["b) País de residencia", "PERÚ" if d["es_residente"] else _pais(d["pais_residencia"])],
+            ["c) Fecha de nacimiento", corta(d["nacimiento"])],
+            ["d) Nacionalidad", _pais(d["nacionalidad"])],
+            ["e) Documento de identidad", P(marca([("01", "DNI"), ("04", "Carné de extranjería"), ("07", "Pasaporte")], tipo) +
+                                            f"<br/>Número: {esc(d['num_doc'] if tipo in ('01', '04', '07') else '')}")],
+            ["f) NIT, si es extranjero", d["num_doc"] if tipo in ("08", "09") else ""],
+            ["g) RUC, si lo tiene", d["num_doc"] if tipo == "06" else ""],
+            ["h) Estado civil", P(marca([("01", "Soltero/a"), ("02", "Casado/a"), ("04", "Divorciado/a"), ("03", "Viudo/a"), ("05", "Unión de hecho")], civil))],
+            ["i) Cónyuge o pareja de unión de hecho", socio["conyuge"].upper() if civil in ("02", "05") else "No corresponde"],
+            ["j) Documento del cónyuge o pareja", socio["doc_conyuge"] if civil in ("02", "05") else "No corresponde"],
+            ["k) Régimen patrimonial", P(marca([("01", "Sociedad de gananciales"), ("02", "Separación de patrimonios"), ("03", "Unión de hecho")], regimen) +
+                                        f"<br/>Desde: {raya}") if civil in ("02", "05") else "No corresponde"],
+            ["l) Relación con la persona jurídica", CATALOGOS["relacion"].get(socio["relacion"], "")],
+            ["m) Correo electrónico y teléfono", f"{d['correo']}    {d['telefono']}".strip()],
+            ["n) Dirección", d["domicilio"]]], [.32, .68]),
+        Spacer(1, 6),
+        KeepTogether([_banda("2. Beneficiario final por propiedad directa"),
+                      _tabla([["Número de acciones, participaciones o derechos", "% de participación", "Valor nominal (S/)", "Tipo de acciones", "Fecha cierta",
+                               "Lugar de depósito o custodia"],
+                              [fmt(socio["acciones"]), f"{fmt(yo['directo'])}%", fmt(socio["valor_nominal"]), socio["tipo_acciones"],
+                               corta(socio["fecha_cierta"]), _pais(socio["custodia"])]], [.2, .15, .13, .2, .14, .18], True)]),
+        Spacer(1, 6),
+        KeepTogether([
+            _banda("3. Beneficiario final por propiedad indirecta"),
+            _tabla([["¿Posee indirectamente, a través de otras personas, 10% o más del capital?",
+                     P(f"{casilla(indirecta and yo['directo'] + yo['familia'] >= 10)} SÍ&nbsp;&nbsp;&nbsp;&nbsp; "
+                       f"{casilla(not (indirecta and yo['directo'] + yo['familia'] >= 10))} NO")],
+                    ["3.1 A través de quién", P("<br/>".join(
+                        f"{esc(datos_socio(exp, t)['nombres'].upper())}: {esc(CATALOGOS['relacion_titular'].get(p['relacion'], ''))}, documento "
+                        f"{esc(datos_socio(exp, t)['num_doc'])}" for p, t in parientes)) if indirecta else "No corresponde"]], [.42, .58]),
+            Spacer(1, 3), P("3.2.1 Personas que conforman el capital de la persona jurídica", CHICO), Spacer(1, 2),
+            _tabla([["N.°", "Fecha cierta", "Nombres y apellidos, o razón social", "Valor nominal (S/)", "% directo", "¿Es beneficiario final?"]] +
+                   [[str(i + 1), corta(a["socio"]["fecha_cierta"]), datos_socio(exp, a["socio"])["nombres"].upper(),
+                     f"{(a['socio']['acciones'] or 0) * (a['socio']['valor_nominal'] or 0):,.2f}", f"{fmt(a['directo'])}%", "Sí" if a["califica"] else "No"]
+                    for i, a in enumerate(analisis)], [.06, .14, .38, .16, .11, .15], True),
+            Spacer(1, 3), P("3.2.2 Cadena de titularidad y 3.3 Datos de personas jurídicas intermediarias: no corresponde.", CHICO)]),
+        Spacer(1, 6), _banda("4. Beneficiario final por control"), _tabla([["Tipo de control", "No corresponde"]], [.32, .68]),
+        Spacer(1, 6), _banda("5. Beneficiario final de un ente jurídico"), _tabla([["Calidad que ostenta", "No corresponde"]], [.32, .68]),
+        KeepTogether([Spacer(1, 40), P("_" * 46, CENTRO), P("Firma del beneficiario final", CENTRO),
+                      P(f"{esc(d['nombres'].upper())}<br/>N.° de documento: {esc(d['num_doc'])}", CENTRO), Spacer(1, 10),
+                      P("La firma se certifica ante notario o cónsul, salvo que se use otro medio que permita identificar con certeza a quien firma. "
+                        "La empresa conserva este formato; no se envía a SUNAT.", CHICO)]),
+    ]
+    return _armar(piezas, f"Formato de beneficiario final - {d['nombres'].title()}", f"{e['razon_social']} - RUC {e['ruc']}")
+
+
+# ── Hoja de sustento ──────────────────────────────────────────────────────────
+TIPO_DECLARACION = {"original": "Declaración original", "actualizacion": "Nueva declaración, por cambio de datos",
+                    "sustitutoria": "Sustitutoria", "rectificatoria": "Rectificatoria"}
+
+
+def hoja_sustento(exp: dict, toca: dict, alertas: list[dict], autor: str, hoy: date) -> bytes:
+    e, periodo = exp["empresa"], toca["periodo"]
+    plazo = estado_plazo(periodo, e["ruc"], hoy, exp["buen_contribuyente"], toca.get("limite"))
+    dias = plazo["dias"]
+    situacion = "En plazo" if dias is not None and dias >= 0 else f"Fuera de plazo por {-dias} día{'s' if dias != -1 else ''}"
+    filas = [["Empresa", f"{e['razon_social']}, RUC {e['ruc']}"],
+             ["Periodo declarado", f"{periodo} ({nombre_periodo(periodo)})"], ["Tipo", TIPO_DECLARACION.get(toca["tipo"], "")],
+             ["Fecha de corte", f"{larga(corte(periodo))}. Se declara a los socios de ese día."],
+             ["Vencimiento", f"{larga(plazo['vence'])}. {situacion} al {corta(hoy)}."]]
+    if exp["orden_anterior"] and toca["tipo"] in ("sustitutoria", "rectificatoria"):
+        filas.append(["N.° de orden anterior", exp["orden_anterior"]])
+    piezas = [P("Hoja de sustento", TITULO), P("Declaración de beneficiario final, Formulario Virtual 3800", SUBTITULO), _tabla(filas, [.24, .76]),
+              P("Por qué ese periodo", APARTADO), P(esc(toca["motivo"]))]
+    calculo = calcular_ingresos(exp["ingresos_2024"])
+    if toca.get("monto") is not None and calculo["sumas"]:
+        piezas += [Spacer(1, 4), _tabla([["Ingresos netos de 2024", "Monto (S/)", "Se usó"]] +
+                                        [[ETIQUETA_SUMA[k], f"{v:,.2f}", "Sí" if k == calculo["usada"] else ""] for k, v in calculo["sumas"].items()],
+                                        [.68, .2, .12], True),
+                   P("La norma pide usar el monto mayor. Solo cuentan las declaraciones presentadas hasta el 31/10/2025.", CHICO)]
+    if exp["periodo_manual"] and exp["motivo_manual"]:
+        piezas.append(P(f"Periodo elegido a mano. Motivo: {esc(exp['motivo_manual'])}"))
+
+    piezas += [P("Quiénes se declaran", APARTADO),
+               _tabla([["Socio", "Acciones", "% directo", "¿Se declara?", "Motivo"]] +
+                      [[datos_socio(exp, a["socio"])["nombres"].title(), fmt(a["socio"]["acciones"]), fmt(a["directo"]), "Sí" if a["califica"] else "No", a["motivo"]]
+                       for a in analizar(exp)], [.32, .13, .12, .13, .30], True)]
+    criterios = []
+    for a in analizar(exp):
+        for p in a["socio"]["parientes"]:
+            t = socio_por_id(exp, p["socio"])
+            if t:
+                criterios.append(f"{datos_socio(exp, a['socio'])['nombres'].title()} y {datos_socio(exp, t)['nombres'].title()}: "
+                                 f"{CATALOGOS['relacion_titular'].get(p['relacion'], 'parentesco').lower()}. " +
+                                 ("Se agregó la fila de propiedad indirecta por parentesco." if p["fila"] else
+                                  "No se agregó fila por parentesco: cada uno se declara por su propiedad directa."))
+    lista = cambios(exp["declarado_antes"], foto(exp))
+    for rotulo, textos in (("Criterio sobre parientes", criterios), ("Qué cambió desde la declaración anterior", lista),
+                           ("Alertas revisadas por quien preparó", [h["texto"] for h in alertas])):
+        if textos:
+            piezas += [P(rotulo, APARTADO)] + [P("• " + esc(t)) for t in textos]
+    documentos = [d for d in exp["documentos"] if d["tomado"]]
+    mensuales = [d for d in documentos if d["tipo"] == "fv621"]
+    if documentos:
+        piezas += [P("Documentos usados", APARTADO)] + [P("• " + esc(d["nombre"])) for d in documentos if d["tipo"] not in ("fv621", "archivo_sunat")]
+        if mensuales:
+            piezas.append(P(f"• {len(mensuales)} declaraciones mensuales (FV 621)"))
+    piezas += [P("Base legal", APARTADO)] + [P("• " + esc(FUENTES[k][0])) for k in ("tramos", "forma", "reglamento", "preguntas")]
+    piezas += [Spacer(1, 10), P(f"Preparado por {esc(autor or 'sin nombre')} el {larga(hoy)}. Conservar 5 años junto con los formatos firmados.")]
+    return _armar(piezas, f"Hoja de sustento - {titulo(exp)}", f"{titulo(exp)} - RUC {e['ruc']} - FV 3800 {periodo}")

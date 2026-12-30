@@ -1,0 +1,608 @@
+"""El expediente de una empresa: datos, de qué documento salió cada uno y qué falta confirmar."""
+from __future__ import annotations
+
+import re
+import unicodedata
+import uuid
+
+from .reglas import a_fecha, porcentajes
+
+ETIQUETAS = {
+    "ruc": "RUC", "razon_social": "Razón social", "tipo": "Tipo de empresa", "celular": "Celular", "correo": "Correo",
+    "fecha_inscripcion": "Fecha de inscripción en el RUC", "fecha_activacion": "Fecha de activación",
+    "tipo_doc": "Tipo de documento", "num_doc": "Número de documento", "nombres": "Nombres y apellidos",
+    "nacimiento": "Nacimiento", "nacionalidad": "Nacionalidad", "domicilio": "Domicilio",
+    "relacion": "Relación con la empresa", "telefono": "Teléfono", "estado_civil": "Estado civil",
+    "conyuge": "Nombre del cónyuge", "doc_conyuge": "Documento del cónyuge", "regimen": "Régimen patrimonial",
+    "acciones": "Acciones", "porcentaje": "Porcentaje", "valor_nominal": "Valor nominal",
+    "tipo_acciones": "Tipo de acciones", "fecha_cierta": "Fecha cierta", "custodia": "Lugar de custodia",
+    "fecha_formato": "Fecha del formato", "tipo_valor": "Tipo de valor", "es_residente": "Reside en Perú",
+    "pais_residencia": "País de residencia", "capital": "Capital social",
+}
+
+CAMPOS_PERSONA = ["es_residente", "tipo_doc", "num_doc", "nombres", "pais_residencia", "nacimiento", "nacionalidad",
+                  "domicilio", "telefono", "correo"]
+CAMPOS_SOCIO = ["relacion", "estado_civil", "conyuge", "doc_conyuge", "regimen", "tipo_valor", "acciones", "porcentaje",
+                "valor_nominal", "tipo_acciones", "fecha_cierta", "custodia", "fecha_formato"]
+MINIMO = 10.0  # % del capital que convierte a alguien en beneficiario final por propiedad
+
+
+def persona_vacia() -> dict:
+    return {"es_residente": True, "tipo_doc": "01", "num_doc": "", "nombres": "", "pais_residencia": "",
+            "nacimiento": "", "nacionalidad": "PE", "domicilio": "", "relacion": "", "telefono": "", "correo": "",
+            "origen": {}, "pendientes": []}
+
+
+def socio_vacio() -> dict:
+    s = persona_vacia()
+    s.update(id=uuid.uuid4().hex[:6], es_rep=False, es_empresa=False, estado_civil="", conyuge="", doc_conyuge="",
+             regimen="", tipo_valor="01", acciones=None, porcentaje=None, valor_nominal=1.0,
+             tipo_acciones="CON DERECHO A VOTO", fecha_cierta="", custodia="PE", fecha_formato="", parientes=[], fuentes=[])
+    return s
+
+
+def nuevo() -> dict:
+    return {
+        "id": uuid.uuid4().hex[:8], "version": 0, "situacion": "", "buen_contribuyente": False, "notificada": "",
+        "empresa": {"ruc": "", "razon_social": "", "tipo": "", "fecha_inscripcion": "", "fecha_activacion": "",
+                    "celular": "", "correo": "", "capital": None, "origen": {}, "pendientes": []},
+        "obligada_antes": False, "periodo_anterior_2025": "", "sin_declaraciones_2024": False,
+        "ingresos_2024": {"fv710": {}, "fv621": {}, "reporte": {}, "rer": 0.0, "manual": None},
+        "fecha_cambio": "", "fecha_comunicacion": "", "periodo_anterior": "", "orden_anterior": "", "base_orden": "",
+        "periodo_manual": "", "motivo_manual": "",
+        "representante": persona_vacia(), "socios": [], "capitales": [], "nombres_vistos": {}, "personas_sueltas": [],
+        "documentos": [], "conflictos": [], "historial": [], "declarado_antes": None, "revisados": [], "generados": [], "ingresos_anio": {},
+    }
+
+
+def al_dia(exp: dict) -> dict:
+    """Completa un expediente guardado con una versión anterior de la app."""
+    def completar(base: dict, dato: dict) -> dict:
+        for clave, valor in base.items():
+            dato.setdefault(clave, valor)
+        return dato
+
+    completar(nuevo(), exp)
+    completar(nuevo()["empresa"], exp["empresa"])
+    completar(nuevo()["ingresos_2024"], exp["ingresos_2024"])
+    completar(persona_vacia(), exp["representante"])
+    for s in exp["socios"]:
+        completar(socio_vacio(), s)
+    return exp
+
+
+def titulo(exp: dict) -> str:
+    e = exp["empresa"]
+    return e["razon_social"] or (f"RUC {e['ruc']}" if e["ruc"] else "Empresa sin nombre")
+
+
+# ── Texto ─────────────────────────────────────────────────────────────────────
+def plano(texto) -> str:
+    t = unicodedata.normalize("NFKD", str(texto or "").upper())
+    return re.sub(r"\s+", " ", "".join(c for c in t if not unicodedata.combining(c))).strip()
+
+
+def mismas_palabras(a: str, b: str) -> bool:
+    return sorted(re.findall(r"\w+", plano(a))) == sorted(re.findall(r"\w+", plano(b)))
+
+
+PARTICULAS = {"DE", "DEL", "LA", "LAS", "LOS", "SAN", "SANTA", "VDA", "Y"}
+
+
+def nombres_primero(apellidos_nombres: str) -> str:
+    """'PRUEBA INVENTADA ANA' → 'ANA PRUEBA INVENTADA'. Supone dos apellidos; por eso se pide confirmar."""
+    piezas, actual = [], []
+    for palabra in apellidos_nombres.replace(",", " ").split():
+        actual.append(palabra)
+        if palabra.upper() not in PARTICULAS:
+            piezas.append(" ".join(actual))
+            actual = []
+    if actual:
+        piezas.append(" ".join(actual))
+    if len(piezas) < 3:
+        return " ".join(piezas)
+    return " ".join(piezas[2:] + piezas[:2])
+
+
+def tipo_empresa(texto: str) -> str:
+    t = plano(texto).replace(".", "").replace(",", "")
+    if re.search(r"\bEIRL\b|INDIVIDUAL DE RESP", t):
+        return "EIRL"
+    if re.search(r"\bSAC\b|ANONIMA CERRADA", t):
+        return "SAC"
+    if re.search(r"\bSRL(TDA)?\b|\bSCRL\b|RESPONS.*L(IMI)?T", t):
+        return "SRL"
+    if re.search(r"\bSAA?\b|SOCIEDAD ANONIMA", t):
+        return "SA"
+    return ""
+
+
+TIPOS_EMPRESA = {"SAC": "S.A.C.", "SA": "S.A.", "SRL": "S.R.L.", "EIRL": "E.I.R.L.", "OTRO": "Otra"}
+
+
+def relacion_socio(tipo: str) -> str:
+    return {"SAC": "30", "SA": "30", "SRL": "25", "EIRL": "41"}.get(tipo, "25")
+
+
+def valor_segun_tipo(tipo: str) -> str:
+    """Acciones en S.A. y S.A.C.; participaciones en S.R.L.; derechos en E.I.R.L."""
+    return {"SRL": "02", "EIRL": "03"}.get(tipo, "01")
+
+
+def relacion_cargo(cargo: str) -> str:
+    c = plano(cargo)
+    for patron, codigo in (("TITULAR", "10"), ("GERENTE GENERAL", "05"), ("SUB ?GERENTE", "07"), ("GERENTE", "06"),
+                           ("APODERADO", "24"), ("PRESIDENTE", "21"), ("DIRECTOR", "01"), ("LIQUIDADOR", "26"),
+                           ("ADMINISTRADOR", "40")):
+        if re.search(patron, c):
+            return codigo
+    return "99" if c else ""
+
+
+# ── Personas del expediente ───────────────────────────────────────────────────
+def datos_socio(exp: dict, socio: dict) -> dict:
+    """Si el socio también es el representante legal, sus datos personales se toman de allí."""
+    if not socio.get("es_rep"):
+        return socio
+    rep = exp["representante"]
+    return {**socio, **{c: rep.get(c) for c in CAMPOS_PERSONA}}
+
+
+def nombre_corto(exp: dict, socio: dict) -> str:
+    d = datos_socio(exp, socio)
+    if d["nombres"]:
+        return d["nombres"].title()
+    return f"Socio {exp['socios'].index(socio) + 1}" if socio in exp["socios"] else "Socio"
+
+
+def socio_por_id(exp: dict, sid: str) -> dict | None:
+    return next((s for s in exp["socios"] if s["id"] == sid), None)
+
+
+def buscar_socio(exp: dict, num_doc: str, nombres: str = "") -> dict | None:
+    for s in exp["socios"]:
+        if num_doc and datos_socio(exp, s)["num_doc"] == num_doc:
+            return s
+    for s in exp["socios"]:
+        d = datos_socio(exp, s)
+        if nombres and d["nombres"] and mismas_palabras(d["nombres"], nombres) and not (num_doc and d["num_doc"]):
+            return s
+    return None
+
+
+def objeto_de(exp: dict, donde: str) -> dict | None:
+    """'empresa', 'rep' o el id de un socio → el diccionario donde vive el dato."""
+    if donde == "empresa":
+        return exp["empresa"]
+    if donde == "rep":
+        return exp["representante"]
+    return socio_por_id(exp, donde)
+
+
+def nombre_de(exp: dict, donde: str) -> str:
+    if donde == "empresa":
+        return "Empresa"
+    if donde == "rep":
+        return "Representante legal"
+    s = socio_por_id(exp, donde)
+    return nombre_corto(exp, s) if s else "Socio retirado"
+
+
+# ── Mezclar lo leído ──────────────────────────────────────────────────────────
+NUMERICOS = ("acciones", "porcentaje", "valor_nominal", "capital")
+SUPUESTOS = {("tipo_doc", "01"), ("nacionalidad", "PE"), ("valor_nominal", 1.0), ("tipo_valor", "01"),
+             ("tipo_acciones", "CON DERECHO A VOTO"), ("custodia", "PE"), ("es_residente", True)}
+POR_CONFIRMAR = ("claude", "orden", "calculo")
+
+
+def _razon_base(texto: str) -> str:
+    """'EJEMPLO SOCIEDAD ANONIMA CERRADA' y 'EJEMPLO S.A.C.' son la misma empresa."""
+    t = plano(texto).split(" - ")[0].replace(".", "").replace(",", "")
+    return re.sub(r"\s*\b(SOCIEDAD ANONIMA CERRADA|SOCIEDAD ANONIMA|SOCIEDAD COMERCIAL DE RESPONSABILIDAD LIMITADA|"
+                  r"EMPRESA INDIVIDUAL DE RESPONSABILIDAD LIMITADA|SAC|SAA|SA|SRL|SCRL|SRLTDA|EIRL)\b\s*$", "", t).strip()
+
+
+def iguales(campo: str, a, b) -> bool:
+    if campo in NUMERICOS:
+        try:
+            return abs(float(a) - float(b)) < 0.005
+        except (TypeError, ValueError):
+            return False
+    if campo in ("nombres", "conyuge"):
+        return mismas_palabras(a, b)
+    if campo == "razon_social":
+        return _razon_base(a) == _razon_base(b)
+    if campo == "domicilio":  # la misma dirección se escribe de muchas maneras
+        x, y = set(re.findall(r"\w+", plano(a))), set(re.findall(r"\w+", plano(b)))
+        return bool(x and y) and len(x & y) / min(len(x), len(y)) >= 0.6
+    if campo.startswith("fecha") or campo == "nacimiento":
+        return a_fecha(a) == a_fecha(b)
+    return plano(a) == plano(b)
+
+
+def _vacio(campo: str, valor, objeto: dict) -> bool:
+    if valor in (None, "", [], 0, 0.0) and valor is not False:
+        return True
+    # valores que la app pone de entrada y nadie ha confirmado
+    return campo not in objeto["origen"] and (campo, valor) in SUPUESTOS
+
+
+def poner(exp: dict, donde: str, campo: str, valor, doc: str, via: str) -> None:
+    """Guarda un dato leído. Si ya hay otro distinto, no elige: deja el conflicto a la vista."""
+    objeto = objeto_de(exp, donde)
+    if objeto is None or valor in (None, ""):
+        return
+    actual, origen, pendientes = objeto.get(campo), objeto["origen"], objeto["pendientes"]
+    via_actual = origen.get(campo, {}).get("via", "")
+
+    def escribir() -> None:
+        objeto[campo] = valor
+        origen[campo] = {"doc": doc, "via": via}
+        if via in POR_CONFIRMAR or (via == "sugerida" and campo == "fecha_cierta"):  # la de la Ficha RUC no es la de la escritura
+            if campo not in pendientes:
+                pendientes.append(campo)
+        elif campo in pendientes:
+            pendientes.remove(campo)
+
+    if _vacio(campo, actual, objeto):
+        escribir()
+    elif iguales(campo, actual, valor):
+        if campo == "nombres" and via_actual == "orden" and via != "orden":
+            escribir()  # el DNI separa nombres y apellidos; la Ficha RUC no
+        elif via in ("texto", "excel") and via_actual in ("claude", "calculo") and campo in pendientes:
+            pendientes.remove(campo)  # un segundo documento dice lo mismo
+    elif via_actual in ("calculo", "sugerida") and via not in ("calculo", "sugerida"):
+        escribir()  # lo leído vale más que lo calculado por la app
+    elif via not in ("calculo", "sugerida") and campo not in ("telefono", "correo", "celular"):  # tener dos teléfonos es normal
+        if not any(c["donde"] == donde and c["campo"] == campo and iguales(campo, c["nuevo"], valor) for c in exp["conflictos"]):
+            exp["conflictos"].append({"donde": donde, "campo": campo, "actual": actual, "nuevo": valor, "doc_nuevo": doc,
+                                      "doc_actual": origen.get(campo, {}).get("doc", "lo escrito a mano"), "via": via})
+
+
+def escribir_a_mano(exp: dict, donde: str, campo: str, valor) -> bool:
+    """Lo que escribe la persona manda: borra el pendiente y el conflicto de ese dato."""
+    objeto = objeto_de(exp, donde)
+    if objeto is None or objeto.get(campo) == valor:
+        return False
+    objeto[campo] = valor
+    objeto["origen"][campo] = {"doc": "escrito a mano", "via": "mano"}
+    if campo in objeto["pendientes"]:
+        objeto["pendientes"].remove(campo)
+    exp["conflictos"] = [c for c in exp["conflictos"] if not (c["donde"] == donde and c["campo"] == campo)]
+    return True
+
+
+def resolver(exp: dict, indice: int, usar_nuevo: bool) -> None:
+    c = exp["conflictos"].pop(indice)
+    objeto = objeto_de(exp, c["donde"])
+    if objeto is None:
+        return
+    if c.get("persona"):  # cambió el representante legal completo
+        if usar_nuevo:
+            cambiar_representante(exp, c["persona"], c["doc_nuevo"], c.get("via", "texto"))
+        return
+    if usar_nuevo:
+        objeto[c["campo"]] = c["nuevo"]
+        objeto["origen"][c["campo"]] = {"doc": c["doc_nuevo"], "via": "elegido"}
+    if c["campo"] in objeto["pendientes"]:
+        objeto["pendientes"].remove(c["campo"])
+    exp["conflictos"] = [x for x in exp["conflictos"] if not (x["donde"] == c["donde"] and x["campo"] == c["campo"]
+                                                              and iguales(c["campo"], x["nuevo"], objeto[c["campo"]]))]
+
+
+def cambiar_representante(exp: dict, persona: dict, doc: str, via: str) -> None:
+    """Pone a otra persona como representante. Si el anterior era socio, conserva sus datos en su ficha."""
+    anterior = exp["representante"]
+    for s in exp["socios"]:
+        if s["es_rep"]:
+            s["es_rep"] = False
+            for c in CAMPOS_PERSONA:
+                s[c] = anterior.get(c)
+                if c in anterior["origen"]:
+                    s["origen"][c] = anterior["origen"][c]
+                if c in anterior["pendientes"]:
+                    s["pendientes"].append(c)
+    exp["representante"] = persona_vacia()
+    for campo, valor in persona.items():
+        if campo != "_via":
+            poner(exp, "rep", campo, valor, doc, persona.get("_via", {}).get(campo, via))
+    vincular_representante(exp)
+
+
+def vincular_representante(exp: dict) -> None:
+    """Si el representante figura entre los socios, une las dos fichas para no pedir los datos dos veces."""
+    rep = exp["representante"]
+    if not rep["num_doc"]:
+        return
+    for s in exp["socios"]:
+        if not s["es_rep"] and not s["es_empresa"] and s["num_doc"] == rep["num_doc"]:
+            for c in CAMPOS_PERSONA:
+                o = s["origen"].get(c)
+                if o or not _vacio(c, s.get(c), s):
+                    poner(exp, "rep", c, s.get(c), (o or {}).get("doc", "ficha del socio"), (o or {}).get("via", "texto"))
+            s["es_rep"] = True
+            s["pendientes"] = [c for c in s["pendientes"] if c not in CAMPOS_PERSONA]
+
+
+def agregar_socio(exp: dict, es_empresa: bool = False) -> dict:
+    """Socio nuevo, con la relación y el tipo de valor que corresponden al tipo de empresa."""
+    s, tipo = socio_vacio(), exp["empresa"]["tipo"]
+    s["es_empresa"] = es_empresa
+    sugerido = {"doc": "sugerido por el tipo de empresa", "via": "sugerida"}
+    s.update(relacion=relacion_socio(tipo), tipo_valor=valor_segun_tipo(tipo))
+    s["origen"].update(relacion=sugerido, tipo_valor=sugerido)
+    exp["socios"].append(s)
+    return s
+
+
+def reacomodar(exp: dict) -> bool:
+    """Después de escribir un documento o un nombre a mano: une al socio con el representante y usa los DNI que estaban sueltos."""
+    antes = (sum(s["es_rep"] for s in exp["socios"]), len(exp["personas_sueltas"]))
+    vincular_representante(exp)
+    sueltas, exp["personas_sueltas"] = exp["personas_sueltas"], []
+    for p in sueltas:
+        _acomodar_persona(exp, p, p["doc"], p["via"])
+    return antes != (sum(s["es_rep"] for s in exp["socios"]), len(exp["personas_sueltas"]))
+
+
+def anotar_nombre(exp: dict, num_doc: str, nombres: str, doc: str) -> None:
+    if num_doc and nombres:
+        docs = exp["nombres_vistos"].setdefault(num_doc, {}).setdefault(plano(nombres), [])
+        if doc not in docs:
+            docs.append(doc)
+
+
+def fusionar(exp: dict, lectura: dict, doc: str) -> list[str]:
+    """Pasa al expediente lo leído de un documento. Devuelve, en palabras, qué se tomó."""
+    via, tomado = lectura.get("via", "texto"), []
+
+    empresa = lectura.get("empresa") or {}
+    for campo, valor in empresa.items():
+        if campo == "capital":
+            exp["capitales"] = [c for c in exp["capitales"] if c["doc"] != doc] + [{"valor": float(valor), "doc": doc}]
+            if not exp["empresa"]["capital"]:
+                exp["empresa"]["capital"] = float(valor)
+                exp["empresa"]["origen"]["capital"] = {"doc": doc, "via": via}
+        else:
+            poner(exp, "empresa", campo, valor, doc, via)
+    if empresa:
+        tomado.append("datos de la empresa")
+    if exp["empresa"]["razon_social"] and not exp["empresa"]["tipo"]:
+        exp["empresa"]["tipo"] = tipo_empresa(exp["empresa"]["razon_social"])
+
+    rep = lectura.get("representante")
+    if rep and (rep.get("num_doc") or rep.get("nombres")):
+        anotar_nombre(exp, rep.get("num_doc", ""), rep.get("nombres", ""), doc)
+        actual = exp["representante"]
+        if actual["num_doc"] and rep.get("num_doc") and actual["num_doc"] != rep["num_doc"]:
+            exp["conflictos"].append({"donde": "rep", "campo": "num_doc", "actual": actual["num_doc"], "nuevo": rep["num_doc"],
+                                      "doc_actual": actual["origen"].get("num_doc", {}).get("doc", "lo escrito a mano"),
+                                      "doc_nuevo": doc, "via": via, "persona": rep})
+        else:
+            for campo, valor in rep.items():
+                if campo != "_via":
+                    poner(exp, "rep", campo, valor, doc, rep.get("_via", {}).get(campo, via))
+        tomado.append("representante legal")
+
+    socios = lectura.get("socios") or []
+    for s in socios:
+        anotar_nombre(exp, s.get("num_doc", ""), s.get("nombres", ""), doc)
+        existente = buscar_socio(exp, s.get("num_doc", ""), s.get("nombres", ""))
+        if not existente and lectura.get("fundadores") and any(set(x["fuentes"]) - {"copia_literal", "escritura"} for x in exp["socios"]):
+            lectura.setdefault("avisos", []).append(
+                f"{s.get('nombres', '').title()} es socio fundador, pero los documentos más recientes no lo mencionan. No se agregó.")
+            continue
+        existente = existente or agregar_socio(exp, bool(s.get("es_empresa")))
+        if lectura.get("tipo") not in existente["fuentes"]:
+            existente["fuentes"].append(lectura.get("tipo"))
+        for campo, valor in s.items():
+            if campo in ("_via", "es_empresa"):
+                continue
+            v = s.get("_via", {}).get(campo, via)
+            destino = "rep" if existente["es_rep"] and campo in CAMPOS_PERSONA else existente["id"]
+            poner(exp, destino, campo, valor, doc, v)
+    if socios:
+        tomado.append(f"{len(socios)} socio" + ("s" if len(socios) > 1 else ""))
+    vincular_representante(exp)
+    if lectura.get("generado"):
+        exp["generados"] = [g for g in exp["generados"] if g["nombre"] != lectura["generado"]["nombre"]] + [lectura["generado"]]
+        tomado.append(f"archivo {lectura['generado']['clase']} del periodo {lectura['generado']['periodo']}")
+
+    for p in lectura.get("parentescos") or []:
+        socio, titular = buscar_socio(exp, p["num_doc"]), buscar_socio(exp, p["num_doc_titular"])
+        if socio and titular and not any(x["socio"] == titular["id"] for x in socio["parientes"]):
+            socio["parientes"].append({"socio": titular["id"], "relacion": p["relacion"], "fila": True})
+
+    for p in lectura.get("personas") or []:  # un DNI o un formato firmado: completa a quien ya esté en el expediente
+        anotar_nombre(exp, p.get("num_doc", ""), p.get("nombres", ""), doc)
+        tomado.append(_acomodar_persona(exp, p, doc, via))
+    if rep or socios:
+        reacomodar(exp)
+
+    ingresos = lectura.get("ingresos_2024") or {}
+    if ingresos.get("fv710"):
+        exp["ingresos_2024"]["fv710"] = ingresos["fv710"]
+        tomado.append("ingresos de la anual 2024")
+    for mes, registro in (ingresos.get("fv621") or {}).items():
+        previo = exp["ingresos_2024"]["fv621"].get(mes)
+        if not previo or (registro.get("presentada") or "") >= (previo.get("presentada") or ""):
+            exp["ingresos_2024"]["fv621"][mes] = registro  # entre original y rectificatorias vale la última
+        tomado.append(f"ventas de {mes}/2024")
+    if ingresos.get("reporte"):
+        exp["ingresos_2024"]["reporte"] = ingresos["reporte"]
+        tomado.append("ingresos 2024 del reporte")
+
+    for anio, monto in (lectura.get("ingresos_anio") or {}).items():
+        exp["ingresos_anio"][anio] = max(monto, exp["ingresos_anio"].get(anio, 0))
+    if lectura.get("declarado"):
+        exp["declarado_antes"] = {**lectura["declarado"], "doc": doc}
+        tomado.append(f"declaración anterior, periodo {lectura['declarado'].get('periodo')}")
+    if lectura.get("constancia"):
+        c = {**lectura["constancia"], "doc": doc}
+        anotar_envio(exp, c)
+        tomado.append(f"N.° de orden {c['orden']}, periodo {c['periodo']}" if c["orden"] else "envío del FV 3800")
+    if lectura.get("resumen"):
+        tomado.append(lectura["resumen"])
+    completar_acciones(exp)
+    return tomado
+
+
+def anotar_envio(exp: dict, envio: dict) -> None:
+    """Agrega un envío al historial, por fecha. Si ya estaba con ese número de orden, conserva lo que se sabía de él."""
+    previo = next((h for h in exp["historial"] if envio.get("orden") and h.get("orden") == envio["orden"]), {})
+    completo = {**previo, **{k: v for k, v in envio.items() if v not in ("", None)}}
+    exp["historial"] = sorted([h for h in exp["historial"] if h is not previo] + [completo], key=lambda h: h.get("fecha") or "")
+
+
+def _acomodar_persona(exp: dict, p: dict, doc: str, via: str) -> str:
+    num, nombres = p.get("num_doc", ""), p.get("nombres", "")
+    rep = exp["representante"]
+    socio = buscar_socio(exp, num, nombres)
+    es_del_rep = bool((num and rep["num_doc"] == num) or
+                      (nombres and rep["nombres"] and not (num and rep["num_doc"]) and mismas_palabras(nombres, rep["nombres"])))
+    if es_del_rep:
+        for campo in CAMPOS_PERSONA:
+            poner(exp, "rep", campo, p.get(campo), doc, via)
+    if socio:
+        for campo in CAMPOS_SOCIO + ([] if socio["es_rep"] else CAMPOS_PERSONA):
+            poner(exp, socio["id"], campo, p.get(campo), doc, via)
+    if es_del_rep or socio:
+        return f"datos de {nombres.title() or num}"
+    for s in exp["socios"]:
+        if num and s["doc_conyuge"] == num or nombres and s["conyuge"] and mismas_palabras(s["conyuge"], nombres):
+            poner(exp, s["id"], "doc_conyuge", num, doc, via)
+            poner(exp, s["id"], "conyuge", nombres, doc, via)
+            return f"documento del cónyuge de {nombre_corto(exp, s)}"
+    exp["personas_sueltas"] = [x for x in exp["personas_sueltas"] if x.get("num_doc") != num or not num]
+    exp["personas_sueltas"].append({**{k: v for k, v in p.items() if k not in ("doc", "via")}, "doc": doc, "via": via})
+    return f"documento de {nombres.title() or num}, que todavía no figura como socio ni gerente"
+
+
+# ── Porcentajes y quién califica ──────────────────────────────────────────────
+def porcentaje_por_socio(exp: dict) -> dict[str, float | None]:
+    """Si todos tienen acciones, el porcentaje se calcula. Si no, vale el escrito o leído."""
+    socios = exp["socios"]
+    acciones = [s.get("acciones") or 0 for s in socios]
+    if socios and all(a > 0 for a in acciones):
+        return {s["id"]: p for s, p in zip(socios, porcentajes(acciones))}
+    return {s["id"]: s.get("porcentaje") for s in socios}
+
+
+def completar_acciones(exp: dict) -> None:
+    """Con capital, valor nominal y porcentaje se deduce el número de acciones. Queda por confirmar."""
+    capital = exp["empresa"]["capital"]
+    if not capital:
+        return
+    for s in exp["socios"]:
+        if not s.get("acciones") and s.get("porcentaje") and s.get("valor_nominal"):
+            valor = round(capital * s["porcentaje"] / 100 / s["valor_nominal"], 3)
+            poner(exp, s["id"], "acciones", valor, "capital × porcentaje", "calculo")
+
+
+def analizar(exp: dict) -> list[dict]:
+    """Por socio: porcentaje directo, el de sus parientes, si es beneficiario final y por qué."""
+    pct = porcentaje_por_socio(exp)
+    salida = []
+    for s in exp["socios"]:
+        directo = pct.get(s["id"]) or 0.0
+        familia = sum(pct.get(p["socio"]) or 0.0 for p in s["parientes"] if socio_por_id(exp, p["socio"]))
+        if s["es_empresa"]:
+            califica, motivo = False, "Es una empresa. Hay que ver quiénes están detrás; eso llega en la versión 2."
+        elif directo >= MINIMO:
+            califica, motivo = True, f"Tiene {fmt(directo)}% directo."
+        elif directo > 0 and round(directo + familia, 3) >= MINIMO:
+            califica, motivo = True, f"Tiene {fmt(directo)}% directo y suma {fmt(familia)}% de sus parientes."
+        elif directo > 0:
+            califica, motivo = False, f"Tiene {fmt(directo)}%, menos de 10%."
+        else:
+            califica, motivo = False, "Falta su porcentaje."
+        salida.append({"socio": s, "directo": directo, "familia": round(familia, 3), "califica": califica, "motivo": motivo})
+    return salida
+
+
+def es_simplificado(exp: dict) -> bool:
+    """Un solo beneficiario, residente y con 10% o más directo: se declara en la web, sin Excel."""
+    bf = [a for a in analizar(exp) if a["califica"]]
+    return (len(bf) == 1 and bf[0]["directo"] >= MINIMO and not any(p["fila"] for p in bf[0]["socio"]["parientes"])
+            and bool(datos_socio(exp, bf[0]["socio"])["es_residente"]) and not any(s["es_empresa"] for s in exp["socios"]))
+
+
+def fmt(numero) -> str:
+    """Hasta 3 decimales y sin ceros de relleno: 66.667, 50, 12.5."""
+    if numero in (None, ""):
+        return ""
+    return f"{round(float(numero), 3):.3f}".rstrip("0").rstrip(".")
+
+
+# ── Filas de la hoja BENEFICIARIOS ────────────────────────────────────────────
+def _fila_persona(p: dict, rol: str) -> dict:
+    fila = {"C": rol, "D": "1" if p["es_residente"] else "0", "E": p["tipo_doc"], "F": plano_doc(p["num_doc"]),
+            "G": p["nombres"].upper().strip(), "I": a_fecha(p["nacimiento"]), "J": p["nacionalidad"],
+            "K": p["domicilio"].strip(), "L": p["relacion"], "M": p["telefono"].strip(), "N": p["correo"].strip()}
+    if not p["es_residente"]:
+        fila["H"] = p["pais_residencia"]
+    return fila
+
+
+def _valores(de: dict, porcentaje: float, fecha_formato: str) -> dict:
+    return {"Y": de["tipo_valor"], "Z": fmt(de["acciones"]), "AA": fmt(porcentaje), "AB": fmt(de["valor_nominal"]),
+            "AC": de["tipo_acciones"].upper().strip(), "AD": a_fecha(de["fecha_cierta"]), "AE": de["custodia"], "AF": a_fecha(fecha_formato)}
+
+
+def plano_doc(numero: str) -> str:
+    return re.sub(r"\s+", "", str(numero or "")).upper()
+
+
+def filas(exp: dict) -> list[dict]:
+    """Una fila por representante y por cada propiedad de cada beneficiario final."""
+    pct = porcentaje_por_socio(exp)
+    salida = [_fila_persona(exp["representante"], "01")]
+    for a in analizar(exp):
+        if not a["califica"]:
+            continue
+        s = a["socio"]
+        d = datos_socio(exp, s)
+        base = _fila_persona({**d, "relacion": s["relacion"]}, "02")
+        base["O"] = s["estado_civil"]
+        if s["estado_civil"] in ("02", "05"):
+            base["P"], base["Q"] = plano_doc(s["doc_conyuge"]), s["regimen"]
+
+        salida.append({**base, "R": "01", **_valores(s, a["directo"], s["fecha_formato"])})
+        for p in s["parientes"]:
+            titular = socio_por_id(exp, p["socio"])
+            if titular and p["fila"]:
+                t = datos_socio(exp, titular)
+                salida.append({**base, "R": "02", "S": p["relacion"], "T": t["tipo_doc"], "U": plano_doc(t["num_doc"]),
+                               **_valores(titular, pct.get(titular["id"]) or 0, s["fecha_formato"])})
+    return salida
+
+
+# ── Comparar con lo ya declarado ──────────────────────────────────────────────
+def foto(exp: dict) -> dict:
+    """Resumen de lo que se declara, para comparar la próxima vez."""
+    rep = exp["representante"]
+    return {"representante": {"num_doc": rep["num_doc"], "nombres": rep["nombres"]},
+            "socios": [{"num_doc": datos_socio(exp, a["socio"])["num_doc"], "nombres": datos_socio(exp, a["socio"])["nombres"],
+                        "porcentaje": a["directo"], "domicilio": datos_socio(exp, a["socio"])["domicilio"],
+                        "estado_civil": a["socio"]["estado_civil"]} for a in analizar(exp) if a["califica"]]}
+
+
+def cambios(antes: dict | None, ahora: dict) -> list[str]:
+    if not antes or "socios" not in antes:
+        return []
+    lista = []
+    if antes.get("representante", {}).get("num_doc") and antes["representante"]["num_doc"] != ahora["representante"]["num_doc"]:
+        lista.append(f"El representante legal pasó de {antes['representante']['nombres'].title()} a {ahora['representante']['nombres'].title()}.")
+    viejos, nuevos = {s["num_doc"]: s for s in antes["socios"]}, {s["num_doc"]: s for s in ahora["socios"]}
+    for doc in viejos.keys() - nuevos.keys():
+        lista.append(f"Ya no se declara a {viejos[doc]['nombres'].title()}.")
+    for doc in nuevos.keys() - viejos.keys():
+        lista.append(f"Se agrega a {nuevos[doc]['nombres'].title()}, con {fmt(nuevos[doc]['porcentaje'])}%.")
+    for doc in viejos.keys() & nuevos.keys():
+        a, b = viejos[doc], nuevos[doc]
+        if not iguales("porcentaje", a.get("porcentaje") or 0, b.get("porcentaje") or 0):
+            lista.append(f"{b['nombres'].title()} pasó de {fmt(a['porcentaje'])}% a {fmt(b['porcentaje'])}%.")
+        for campo in ("domicilio", "estado_civil"):
+            if a.get(campo) and b.get(campo) and plano(a[campo]) != plano(b[campo]):
+                lista.append(f"Cambió el {ETIQUETAS[campo].lower()} de {b['nombres'].title()}.")
+    return lista

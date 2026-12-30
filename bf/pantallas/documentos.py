@@ -1,0 +1,225 @@
+"""Subir y leer documentos."""
+from __future__ import annotations
+
+import streamlit as st
+
+from .. import carga, ia, sesion, ui
+from ..lectores import NOMBRES_TIPO
+from ..modelo import nuevo, titulo
+from ..validaciones import pendientes
+
+TIPOS_ARCHIVO = ["pdf", "zip", "jpg", "jpeg", "png", "webp", "xlsm", "xlsx", "txt"]
+
+
+def hay_claude() -> bool:
+    return bool(sesion.secreto("ANTHROPIC_API_KEY"))
+
+
+@st.cache_resource(show_spinner=False)
+def _cliente(clave: str):
+    import anthropic
+    return anthropic.Anthropic(api_key=clave, timeout=240.0, max_retries=2)
+
+
+def _leer_ia(grupo: list[dict]) -> list[dict]:
+    return ia.leer(grupo, _cliente(sesion.secreto("ANTHROPIC_API_KEY")), sesion.secreto("ANTHROPIC_MODEL") or ia.MODELO)
+
+
+def _completar_escaneos(docs: list[dict], linea) -> list[dict]:
+    if not carga.escaneos(docs):
+        return docs
+    if not hay_claude():
+        aviso = "Es un escaneo o una foto. Falta configurar la clave de Claude para leerlo; escribe los datos a mano."
+        return [{**d, "lectura": {**d["lectura"], "avisos": [aviso]}} if d["lectura"]["tipo"] == "escaneo" else d for d in docs]
+    return carga.con_claude(docs, _leer_ia, ia.grupos, lambda n: linea.write(ui.md(f"Claude está leyendo {n}…")))
+
+
+def _anotar(resumen: dict, destino: dict, docs: list[dict], linea, es_abierto: bool, nueva: bool) -> None:
+    """Mezcla los documentos en su empresa, la guarda y suma al resumen."""
+    anotados = carga.aplicar(destino, _completar_escaneos(docs, linea))
+    accion = f"Subió {len(anotados)} documento{'s' if len(anotados) != 1 else ''}"
+    if es_abierto:
+        sesion.cambio(accion if anotados else "")
+        sesion.refrescar()
+    elif anotados:
+        sesion.almacen().guardar(destino, sesion.autor(), accion)
+    previo = next((e for e in resumen["empresas"] if e["id"] == destino["id"]), None)
+    if previo:
+        previo["anotados"] += anotados
+    else:
+        previo = {"id": destino["id"], "nombre": titulo(destino), "abierta": es_abierto, "nueva": nueva, "anotados": anotados,
+                  "repetidos": 0 if anotados else len(docs)}
+        resumen["empresas"].append(previo)
+    previo.update(confirmar=len(pendientes(destino)), conflictos=len(destino["conflictos"]))
+
+
+def procesar(subidos: list[tuple[str, bytes]], dentro: bool) -> None:
+    """Lee los archivos, los reparte por empresa y deja un resumen en la sesión."""
+    abierto = sesion.exp() if dentro else None
+    resumen = {"empresas": [], "sueltos": [], "sin_uso": 0, "error": ""}
+    with st.status("Leyendo documentos…", expanded=True) as estado:
+        barra, linea = st.progress(0.0), st.empty()
+        try:
+            leidos = carga.leer_archivos(subidos, lambda i, n, nombre: (barra.progress(i / n), linea.write(ui.md(nombre))))
+        except ValueError as e:
+            estado.update(label=str(e), state="error")
+            resumen["error"] = str(e)
+            st.session_state.resultado = resumen
+            return
+        barra.progress(1.0)
+        resumen["sin_uso"] = sum(x["lectura"]["tipo"] in carga.SIN_DATOS for x in leidos)
+        utiles = [x for x in leidos if x["lectura"]["tipo"] not in carga.SIN_DATOS]
+        ruc_abierto = abierto["empresa"]["ruc"] if abierto else ""
+        rucs = {carga.ruc_de(x) for x in utiles} - {""}
+        if abierto and not ruc_abierto and len(rucs) == 1:
+            ruc_abierto = next(iter(rucs))
+        grupos = carga.repartir(utiles, ruc_abierto, bool(abierto) and (bool(ruc_abierto) or not rucs))
+        guardados = {f["datos"]["empresa"]["ruc"]: f["id"] for f in sesion.otros()} if len(grupos) > 1 or not abierto else {}
+        tocados: dict[str, dict] = {}
+        for ruc, docs in grupos.items():
+            if not ruc and not (abierto and (not rucs or not ruc_abierto)):
+                resumen["sueltos"] += docs
+                continue
+            es_abierto = bool(abierto) and ruc == ruc_abierto
+            existe = guardados.get(ruc)
+            destino = abierto if es_abierto else (sesion.almacen().uno(existe) if existe else nuevo())
+            _anotar(resumen, destino, docs, linea, es_abierto, nueva=not es_abierto and not existe)
+            tocados[destino["id"]] = destino
+        if resumen["sueltos"] and hay_claude():  # un escaneo suelto puede decir de qué empresa es
+            leidos_ia = _completar_escaneos(resumen["sueltos"], linea)
+            todas = {**{f["id"]: f["datos"] for f in sesion.otros()}, **tocados}
+            asignados, resumen["sueltos"] = carga.reclamar(leidos_ia, list(todas.values()))
+            for eid, docs in asignados.items():
+                _anotar(resumen, todas[eid], docs, linea, bool(abierto) and eid == abierto["id"], nueva=False)
+        estado.update(label="Lectura terminada", state="complete", expanded=False)
+    st.session_state.resultado = resumen
+
+
+def subir(dentro: bool, rotulo: str) -> None:
+    """Zona de carga. Procesa al soltar los archivos y luego se vacía."""
+    n = st.session_state.get("n_carga", 0)
+    with st.container(key="subir"):
+        subidos = st.file_uploader(rotulo, type=TIPOS_ARCHIVO, accept_multiple_files=True, key=f"carga.{dentro}.{n}")
+    if subidos:
+        procesar([(a.name, a.getvalue()) for a in subidos], dentro)
+        st.session_state.n_carga = n + 1
+        if dentro:
+            sesion.guardar()
+        st.rerun()
+
+
+def mostrar_resultado() -> None:
+    r = st.session_state.get("resultado")
+    if not r:
+        return
+    with st.container(border=True):
+        if r["error"]:
+            st.error(r["error"])
+        for i, e in enumerate(r["empresas"]):
+            partes = []
+            leidos = sum(bool(d["tomado"]) for d in e["anotados"])
+            for cuantos, uno, varios in ((leidos, "1 documento leído", "{} documentos leídos"), (len(e["anotados"]) - leidos, "1 sin leer", "{} sin leer"),
+                                         (e["repetidos"], "1 ya estaba", "{} ya estaban"), (e["conflictos"], "1 dato que no coincide", "{} datos que no coinciden"),
+                                         (e["confirmar"], "1 dato por confirmar", "{} datos por confirmar")):
+                if cuantos:
+                    partes.append(uno if cuantos == 1 else varios.format(cuantos))
+            a, b = st.columns([5, 1], vertical_alignment="center")
+            a.markdown(f"**{ui.md(e['nombre'])}**{' (nueva)' if e['nueva'] else ''}: {', '.join(partes) or 'sin documentos nuevos'}.")
+            if not e["abierta"] and b.button("Abrir", key=f"abrir.res.{i}", width="stretch"):
+                st.session_state.pop("resultado")
+                sesion.abrir_id(e["id"])
+                st.rerun()
+        if r["sin_uso"]:
+            st.caption(f"{r['sin_uso']} archivo(s) no hacen falta para esta declaración y no se usaron.")
+        _sueltos(r)
+        if st.button("Entendido", key="cerrar.res"):
+            st.session_state.pop("resultado")
+            st.rerun()
+
+
+def _sueltos(r: dict) -> None:
+    """Archivos de un ZIP que no dicen de qué empresa son."""
+    if not r["sueltos"]:
+        return
+    st.markdown("**No se sabe de qué empresa son estos archivos:**")
+    empresas = {f["id"]: titulo(f["datos"]) for f in sesion.otros()}
+    carpetas: dict[str, list[dict]] = {}
+    for d in r["sueltos"]:
+        carpetas.setdefault(d["carpeta"], []).append(d)
+    for i, (carpeta, docs) in enumerate(carpetas.items()):
+        nombres = ", ".join(d["nombre"] for d in docs[:4]) + ("…" if len(docs) > 4 else "")
+        motivos = " ".join(a for d in docs for a in d["lectura"].get("avisos", []))
+        a, b, c = st.columns([4, 2.4, 1], vertical_alignment="bottom")
+        a.markdown(ui.md(f"{carga.carpeta_visible(carpeta) or 'Sueltos'}: {nombres}"))
+        if motivos:
+            a.caption(ui.md(motivos))
+        if all(d["lectura"]["tipo"] == "excel_3800" and not d["lectura"].get("empresa") for d in docs) or not empresas:
+            continue
+        elegida = b.selectbox("Empresa", list(empresas), format_func=empresas.get, index=None, placeholder="Elige la empresa", key=f"suelto.{i}")
+        if c.button("Asignar", key=f"asignar.{i}", disabled=not elegida, width="stretch"):
+            with st.spinner("Leyendo…"):
+                _anotar(r, sesion.almacen().uno(elegida), docs, st.empty(), False, nueva=False)
+            r["sueltos"] = [d for d in r["sueltos"] if d["carpeta"] != carpeta]
+            st.rerun()
+
+
+# ── Pantalla ──────────────────────────────────────────────────────────────────
+def mostrar() -> None:
+    exp = sesion.exp()
+    subir(True, "Arrastra aquí los documentos de esta empresa, sueltos o en ZIP")
+    mostrar_resultado()
+    if not hay_claude():
+        st.info("Los PDF de SUNAT se leen sin costo. Para leer DNI, copias literales y otros escaneos falta configurar la clave de Claude.", icon=":material/info:")
+
+    izquierda, derecha = st.columns([1.55, 1], gap="large")
+    with derecha:
+        st.subheader("Qué conviene subir")
+        for d in carga.que_falta(exp):
+            st.markdown(f":{'green' if d['listo'] else 'gray'}[:material/{'check_circle' if d['listo'] else 'radio_button_unchecked'}:] **{d['nombre']}**  \n{d['para']}")
+        st.caption("Ninguno es obligatorio: todo dato también se puede escribir a mano en «Revisión».")
+    with izquierda:
+        st.subheader("Documentos leídos")
+        _lista(exp)
+
+
+def _lista(exp: dict) -> None:
+    if not exp["documentos"]:
+        st.write("Todavía no hay documentos. Empieza por la Ficha RUC: con ella se llena casi todo lo de la empresa.")
+        return
+    mensuales = [d for d in exp["documentos"] if d["tipo"] == "fv621"]
+    for d in exp["documentos"]:
+        if d["tipo"] == "fv621" or d["tipo"] == "archivo_sunat":
+            continue
+        with st.container(border=True):
+            icono = ":green[:material/check_circle:]" if d["tomado"] else ":orange[:material/warning:]"
+            st.markdown(f"{icono} **{NOMBRES_TIPO.get(d['tipo'], 'Documento')}** · {ui.md(d['nombre'].replace('_', ' '))}")
+            if d["tomado"]:
+                leido = " Leído con Claude: confirma los datos en «Revisión»." if d["via"] == "claude" else ""
+                st.caption(f"Se tomó: {ui.md('; '.join(d['tomado']))}.{leido}")
+            for a in d["avisos"]:
+                st.caption(f":orange[{ui.md(a)}]")
+            _errores(d)
+    if mensuales:
+        utiles = exp["ingresos_2024"]["fv621"]
+        with st.container(border=True):
+            icono = ":green[:material/check_circle:]" if utiles else ":orange[:material/warning:]"
+            st.markdown(f"{icono} **Declaraciones mensuales (FV 621)** · {len(mensuales)} archivo{'s' if len(mensuales) != 1 else ''}")
+            st.caption(f"Meses de 2024 leídos: {', '.join(sorted(utiles))}." if utiles else
+                       ":orange[Ninguna es de 2024. Para definir el tramo se necesitan los meses de 2024.]")
+    for p in exp["personas_sueltas"]:
+        st.warning(f"El documento de {ui.md(p.get('nombres', '').title() or p.get('num_doc'))} no coincide con ningún socio ni con el gerente. "
+                   "Si es socio, agrégalo en «Revisión» con ese número y sus datos se completan solos.")
+
+
+def _errores(d: dict) -> None:
+    """Reporte de errores que da el Excel de SUNAT, en palabras simples."""
+    if not d["errores"]:
+        return
+    st.caption(f"El Excel de SUNAT encontró {len(d['errores'])} error(es):")
+    vistos = []
+    for e in d["errores"]:
+        quien = f"Fila {e['fila']}" if e["fila"] else "Datos generales"
+        linea = f"{quien}, {e['campo']}: {e['mensaje']}"
+        if linea not in vistos:
+            vistos.append(linea)
+    st.markdown("\n".join(f"- {ui.md(x)}" for x in vistos[:20]))

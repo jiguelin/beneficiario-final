@@ -1,0 +1,81 @@
+"""PDF inventados con la misma forma que los de SUNAT."""
+import io
+
+from reportlab.lib import colors
+from reportlab.lib.pagesizes import A4
+from reportlab.pdfgen import canvas
+from reportlab.platypus import Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle
+from reportlab.lib.styles import getSampleStyleSheet
+
+P = getSampleStyleSheet()["Normal"]
+RUC, RAZON = "20999999906", "EMPRESA DE EJEMPLO S.A.C."
+
+
+def _tabla(filas, anchos):
+    t = Table(filas, colWidths=anchos)
+    t.setStyle(TableStyle([("GRID", (0, 0), (-1, -1), 0.5, colors.black), ("FONTSIZE", (0, 0), (-1, -1), 6.5), ("SPAN", (0, 0), (-1, 0))]))
+    return t
+
+
+def _armar(piezas) -> bytes:
+    b = io.BytesIO()
+    SimpleDocTemplate(b, pagesize=A4, leftMargin=30, rightMargin=30).build(piezas)
+    return b.getvalue()
+
+
+def ficha_ruc() -> bytes:
+    datos = [["Información General del Contribuyente", "", ""], ["Apellidos y Nombres ó Razón Social", ":", RAZON],
+             ["Tipo de Contribuyente", ":", "39-SOCIEDAD ANONIMA CERRADA"], ["Fecha de Inscripción", ":", "10/05/2019"],
+             ["Teléfono Móvil 1", ":", "1 - 900000001"], ["Correo Electrónico 1", ":", "EMPRESA@EJEMPLO.PE"]]
+    rep = [["Representantes Legales", "", "", "", "", ""],
+           ["Tipo y Número\nde Documento", "Apellidos y Nombres", "Cargo", "Fecha de\nNacimiento", "Fecha Desde", "Nro. Orden de\nRepresentación"],
+           ["DOC. NACIONAL\nDE IDENTIDAD\n-70000001", "PRUEBA INVENTADA ANA", "GERENTE GENERAL", "12/03/1985", "30/04/2019", "-"],
+           ["", "Dirección", "Ubigeo", "Teléfono", "Correo", ""],
+           ["", "AV. INVENTADA 123", "LIMA LIMA MIRAFLORES", "15 -\n900000002", "ana@ejemplo.pe", ""]]
+    enc = ["Tipo y\nNro.Doc.", "Apellidos y Nombres", "Vinculo", "Fecha de\nNacimiento", "Fecha Desde", "Origen", "Porcentaje"]
+    vinc = [["Otras Personas Vinculadas"] + [""] * 6, enc,
+            ["DOC.\nNACIONAL\n-70000001", "PRUEBA INVENTADA ANA", "SOCIO", "12/03/1985", "30/04/2019", "-", "95.000000000"], enc,
+            ["DOC.\nNACIONAL\n-70000002", "MUESTRA EJEMPLO LUIS", "SOCIO", "01/07/1982", "30/04/2019", "-", "5.000000000"]]
+    return _armar([Paragraph(f"FICHA RUC : {RUC}", P), Paragraph(RAZON, P), Spacer(1, 8), _tabla(datos, [200, 10, 320]), Spacer(1, 8),
+                   _tabla(rep, [80, 130, 90, 70, 90, 75]), Spacer(1, 8), _tabla(vinc, [65, 130, 60, 65, 65, 45, 75])])
+
+
+def fv621(periodo: str, presentada: str, ventas: float, netos: float, orden: str, clase: str = "Original") -> bytes:
+    b = io.BytesIO()
+    c = canvas.Canvas(b, pagesize=A4)
+    c.setFont("Helvetica", 9)
+    y = 800
+    for linea in (f"PDT IGV - RENTA MENSUAL    RUC {RUC}", f"Razón Social {RAZON} Período {periodo}",
+                  f"0621 Número de Orden {orden} Fecha de Presentación {presentada}", f"Tipo de Declaración {clase}"):
+        c.drawString(40, y, linea)
+        y -= 16
+    for etiqueta, casilla, monto in (("Ventas netas", "100", ventas), ("Ventas netas Ley 31556", "154", None), ("Descuentos", "102", 100.0),
+                                     ("Exportaciones", "127", None), ("Ingresos netos", "301", netos)):
+        c.drawString(40, y, etiqueta)
+        c.drawString(300, y, casilla)
+        # una casilla vacía va seguida del número de la casilla siguiente
+        c.drawString(330, y, f"{monto:,.2f}" if monto is not None else "155")
+        y -= 16
+    c.save()
+    return b.getvalue()
+
+
+def resumen_3800(orden="123456", periodo="2025/10", fecha="25/11/2025 10:08:49", archivos=()) -> bytes:
+    b = io.BytesIO()
+    c = canvas.Canvas(b, pagesize=A4)
+    c.setFont("Helvetica", 10)
+    for i, linea in enumerate(["Resumen", 'Sr. contribuyente en breve se le enviará la Constancia de Presentación al "Buzón Mensajes".',
+                               f"Nro Orden: {orden}", "Nro Formulario: FV3800 - Beneficiario Final", f"RUC: {RUC}", f"Razón Social: {RAZON}",
+                               f"Periodo: {periodo}", f"Fecha: {fecha}", *archivos]):
+        c.drawString(40, 800 - 18 * i, linea)
+    c.save()
+    return b.getvalue()
+
+
+def escaneo() -> bytes:
+    """Un PDF sin texto, como una copia literal escaneada."""
+    b = io.BytesIO()
+    c = canvas.Canvas(b, pagesize=A4)
+    c.rect(100, 100, 300, 500)
+    c.save()
+    return b.getvalue()

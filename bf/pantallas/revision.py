@@ -1,0 +1,319 @@
+"""Revisar, corregir y confirmar los datos."""
+from __future__ import annotations
+
+import streamlit as st
+
+from .. import sesion, ui
+from ..modelo import (ETIQUETAS, TIPOS_EMPRESA, agregar_socio, analizar, escribir_a_mano, fmt, nombre_corto,
+                      nombre_de, objeto_de, resolver, socio_por_id)
+from ..parametros import CATALOGOS, enlace
+from ..reglas import a_fecha, corta
+from ..validaciones import clave_hallazgo, en_palabras, pendientes, revisar
+
+CIVIL_CON_PAREJA = ("02", "05")
+
+
+def mostrar() -> None:
+    exp = sesion.exp()
+    _conflictos(exp)
+    izquierda, derecha = st.columns([2.5, 1], gap="medium")
+    with derecha, st.container(key="panel"):
+        _que_falta(exp)
+    with izquierda:
+        if pendientes(exp):
+            st.caption(f"{ui.MARCA} Por confirmar: lo leyó Claude o lo calculó la app. Pasa el cursor por el signo de pregunta para ver de dónde salió cada dato.")
+        _empresa(exp)
+        _representante(exp)
+        _socios(exp)
+
+
+# ── Datos distintos entre documentos ──────────────────────────────────────────
+def _legible(campo: str, valor) -> str:
+    catalogo = {"relacion": "relacion", "estado_civil": "estado_civil", "regimen": "regimen", "tipo_valor": "tipo_valor", "tipo_doc": "tipo_doc"}.get(campo)
+    if catalogo:
+        return CATALOGOS[catalogo].get(valor, str(valor))
+    if campo == "tipo":
+        return TIPOS_EMPRESA.get(valor, valor)
+    if campo in ("acciones", "valor_nominal", "porcentaje", "capital"):
+        return ui.con_miles(valor)
+    return corta(valor) if a_fecha(valor) else str(valor)
+
+
+def _conflictos(exp: dict) -> None:
+    if not exp["conflictos"]:
+        return
+    st.subheader("Los documentos no coinciden")
+    st.caption("Elige qué dato vale. La app no decide por ti.")
+    for i, c in enumerate(list(exp["conflictos"])):
+        if objeto_de(exp, c["donde"]) is None:
+            exp["conflictos"].remove(c)
+            continue
+        with st.container(border=True):
+            nombre = "Representante legal" if c.get("persona") else f"{nombre_de(exp, c['donde'])}: {ETIQUETAS.get(c['campo'], c['campo']).lower()}"
+            st.markdown(f"**{ui.md(nombre)}**")
+            for col, usar, valor, doc in zip(st.columns(2), (False, True), (c["actual"], c["nuevo"]), (c["doc_actual"], c["doc_nuevo"])):
+                texto = _legible(c["campo"], valor)
+                if c.get("persona"):
+                    texto = c["persona"].get("nombres", texto).title() if usar else exp["representante"]["nombres"].title()
+                col.caption(ui.md(f"Según {doc}"))
+                col.markdown(ui.md(texto))
+                if col.button("Usar este", icon=":material/check:", key=f"conf.{exp['id']}.{st.session_state.vuelta}.{i}.{usar}"):
+                    resolver(exp, i, usar)
+                    sesion.cambio(f"Eligió {nombre.lower()}: {texto}")
+                    sesion.refrescar()
+                    st.rerun()
+
+
+# ── Panel de lo que falta ─────────────────────────────────────────────────────
+def _que_falta(exp: dict) -> None:
+    hallazgos, por_confirmar = revisar(exp, sesion.hoy()), pendientes(exp)
+    faltan = [h for h in hallazgos if h["nivel"] == "falta"]
+    alertas = [h for h in hallazgos if h["nivel"] == "revisar"]
+    notas = [h for h in hallazgos if h["nivel"] == "nota"]
+    sin_ver = [h for h in alertas if clave_hallazgo(h) not in exp["revisados"]]
+    if not faltan and not por_confirmar and not exp["conflictos"] and not sin_ver:
+        st.success("Todo está completo. Sigue a «Archivos».", icon=":material/check_circle:")
+    if por_confirmar:
+        with st.container(border=True):
+            st.markdown(f"**Por confirmar: {len(por_confirmar)}**")
+            grupos: dict[str, list[str]] = {}
+            for donde, campo in por_confirmar:
+                grupos.setdefault(donde, []).append(ETIQUETAS.get(campo, campo).lower())
+            for donde, campos in grupos.items():
+                st.markdown(ui.md(f"{nombre_de(exp, donde)}: {', '.join(campos)}"))
+                if st.button("Están bien", key=f"ok.{exp['id']}.{donde}", icon=":material/check:"):
+                    objeto = objeto_de(exp, donde)
+                    objeto["pendientes"] = []
+                    sesion.cambio(f"Confirmó datos de {nombre_de(exp, donde)}")
+                    sesion.refrescar()
+                    st.rerun()
+    if faltan:
+        with st.container(border=True):
+            st.markdown("**Falta**")
+            for linea in en_palabras(exp, faltan):
+                st.markdown(ui.md(linea))
+    if alertas:
+        with st.container(border=True):
+            st.markdown(f"**Alertas: {len(alertas)}**")
+            st.caption("No bloquean, pero conviene mirarlas. Marca las que ya revisaste.")
+            for h in alertas:
+                _alerta(exp, h)
+    if notas:
+        with st.expander(f"Notas: {len(notas)}"):
+            for h in notas:
+                st.markdown(f"- {ui.md(h['texto'])}")
+
+
+def _alerta(exp: dict, h: dict) -> None:
+    clave = clave_hallazgo(h)
+    quien = "" if h["donde"] in ("socios", "periodo") or nombre_de(exp, h["donde"]) in h["texto"] else f"{nombre_de(exp, h['donde'])}: "
+    k = f"al.{exp['id']}.{st.session_state.vuelta}.{clave}"
+    visto = st.checkbox(ui.md(quien + h["texto"]), value=clave in exp["revisados"], key=k)
+    if visto != (clave in exp["revisados"]):
+        exp["revisados"] = [x for x in exp["revisados"] if x != clave] + ([clave] if visto else [])
+        sesion.cambio(f"{'Revisó' if visto else 'Desmarcó'} una alerta: {h['texto'][:120]}")
+    if h.get("arreglo") and not visto and st.button(h["arreglo"]["texto"], key=f"ar.{k}"):
+        if "pariente" in h["arreglo"]:
+            objeto_de(exp, h["donde"])["parientes"].append({"socio": h["arreglo"]["pariente"], "relacion": h["arreglo"]["relacion"], "fila": True})
+            sesion.cambio(f"Indicó parentesco de {nombre_de(exp, h['donde'])}")
+        else:
+            escribir_a_mano(exp, h["donde"], h["arreglo"]["campo"], h["arreglo"]["valor"])
+            sesion.cambio(f"Corrigió {ETIQUETAS[h['arreglo']['campo']].lower()} de {nombre_de(exp, h['donde'])}")
+        sesion.refrescar()
+        st.rerun()
+
+
+# ── Fichas ────────────────────────────────────────────────────────────────────
+def _empresa(exp: dict) -> None:
+    st.subheader("Empresa")
+    with st.container(border=True):
+        a, b, c = st.columns([1.2, 2.4, 1.1])
+        with a:
+            ui.texto("empresa", "ruc", maximo=11)
+        with b:
+            ui.texto("empresa", "razon_social", maximo=100)
+        with c:
+            ui.lista("empresa", "tipo", TIPOS_EMPRESA)
+        a, b, c = st.columns([1.2, 2.4, 1.1])
+        with a:
+            ui.texto("empresa", "celular", ayuda="9 dígitos.")
+        with b:
+            ui.texto("empresa", "correo", maximo=50)
+        with c:
+            ui.numero("empresa", "capital", "Capital (S/)", "Según la escritura o el balance. Sirve para comprobar las acciones.")
+
+
+def _persona(donde: str, con_relacion: bool = True) -> None:
+    p = objeto_de(sesion.exp(), donde)
+    residente = bool(p["es_residente"])
+    a, b, c = st.columns([1.1, 1.1, 2.4])
+    with a:
+        ui.lista(donde, "tipo_doc", "tipo_doc", "Documento", solo=["01", "04", "06", "07"] if residente else ["08", "09"])
+    with b:
+        ui.texto(donde, "num_doc", "Número", maximo=30)
+    with c:
+        ui.texto(donde, "nombres", ayuda="Primero los nombres y luego los apellidos, como en el DNI.", maximo=150)
+    ui.texto(donde, "domicilio", ayuda="Con distrito, provincia y departamento.", maximo=150)
+    a, b, c = st.columns(3)
+    with a:
+        ui.fecha(donde, "nacimiento")
+    with b:
+        ui.lista(donde, "nacionalidad", "paises")
+    with c:
+        ui.texto(donde, "telefono", maximo=30)
+    a, b, c = st.columns(3, vertical_alignment="bottom")
+    with a:
+        ui.texto(donde, "correo", maximo=50)
+    if con_relacion:
+        with b:
+            ui.lista(donde, "relacion", "relacion", "Cargo")
+    with c if con_relacion else b:
+        ui.si_no(donde, "es_residente", "Reside en Perú")
+    if not residente:
+        ui.lista(donde, "pais_residencia", "paises")
+
+
+def _representante(exp: dict) -> None:
+    st.subheader("Representante legal")
+    with st.container(border=True):
+        _persona("rep")
+        if exp["representante"]["num_doc"] and not any(s["es_rep"] for s in exp["socios"]):
+            if st.button("También es socio", icon=":material/person_add:", help="Crea su ficha de socio sin volver a pedir sus datos."):
+                agregar_socio(exp)["es_rep"] = True
+                sesion.cambio("Agregó al representante como socio")
+                sesion.refrescar()
+                st.rerun()
+
+
+def _socios(exp: dict) -> None:
+    st.subheader("Socios", help=ui.EXPLICA["beneficiario"])
+    analisis = analizar(exp)
+    if analisis:
+        filas = "| Socio | Acciones | % | ¿Se declara? |\n|---|--:|--:|---|\n"
+        for a in analisis:
+            respuesta = ":green[Sí]" if a["califica"] else ":gray[No]"
+            filas += f"| {ui.md(nombre_corto(exp, a['socio']))} | {ui.con_miles(a['socio']['acciones'])} | {fmt(a['directo'])} | {respuesta}. {a['motivo']} |\n"
+        st.markdown(filas)
+        if all((s["acciones"] or 0) > 0 for s in exp["socios"]):
+            st.caption("El porcentaje se calcula con las acciones, hasta 3 decimales.")
+    for a in analisis:
+        s = a["socio"]
+        with st.expander(f"{ui.md(nombre_corto(exp, s))} · {fmt(a['directo']) or '0'}%", expanded=len(analisis) <= 2):
+            _socio(exp, s, a)
+    a, b = st.columns(2)
+    if a.button("Agregar socio", icon=":material/person_add:", width="stretch"):
+        agregar_socio(exp)
+        sesion.cambio("Agregó un socio")
+        sesion.refrescar()
+        st.rerun()
+    if b.button("Agregar socio que es empresa", icon=":material/domain:", width="stretch"):
+        agregar_socio(exp, es_empresa=True)
+        sesion.cambio("Agregó un socio que es empresa")
+        sesion.refrescar()
+        st.rerun()
+
+
+def _socio(exp: dict, s: dict, a: dict) -> None:
+    sid = s["id"]
+    if s["es_empresa"]:
+        x, y = st.columns([1.2, 2.4])
+        with x:
+            ui.texto(sid, "num_doc", "RUC", maximo=11)
+        with y:
+            ui.texto(sid, "nombres", "Razón social", maximo=150)
+    elif s["es_rep"]:
+        st.caption("Es el representante legal: sus datos personales están arriba.")
+    else:
+        _persona(sid, con_relacion=False)
+    if not s["es_empresa"]:
+        _familia(exp, s)
+    x, y, z = st.columns(3)
+    with x:
+        ui.numero(sid, "acciones", {"02": "Participaciones", "03": "Derechos"}.get(s["tipo_valor"], "Acciones"), "Cuántas tiene.")
+    with y:
+        ui.numero(sid, "valor_nominal", "Valor nominal (S/)", ui.EXPLICA["valor_nominal"])
+    with z:
+        if (s["acciones"] or 0) > 0:
+            st.text_input("Porcentaje", value=fmt(a["directo"]), disabled=True, key=ui.clave(sid, f"pct.{fmt(a['directo'])}"), help="Sale de las acciones de todos los socios.")
+        else:
+            ui.numero(sid, "porcentaje", ayuda="Úsalo solo si no sabes el número de acciones.")
+    if s["es_empresa"]:
+        _quitar(exp, s)
+        return
+    x, y, z = st.columns(3)
+    with x:
+        ui.fecha(sid, "fecha_cierta", ayuda=ui.EXPLICA["fecha_cierta"])
+    with y:
+        ui.fecha(sid, "fecha_formato", ayuda="Cuándo entregó a la empresa su formato firmado. " + ui.EXPLICA["formato"])
+    with z:
+        ui.lista(sid, "relacion", "relacion", ayuda="La app propone accionista en S.A. y S.A.C., socio en S.R.L. y titular en E.I.R.L.")
+    x, y, z = st.columns(3)
+    with x:
+        ui.lista(sid, "tipo_valor", "tipo_valor")
+    with y:
+        ui.texto(sid, "tipo_acciones", ayuda=ui.EXPLICA["tipo_acciones"], maximo=30)
+    with z:
+        ui.lista(sid, "custodia", "paises", ayuda=ui.EXPLICA["custodia"])
+    if len(exp["socios"]) == 1:
+        _quitar(exp, s)
+        return
+    x, y, _ = st.columns([1.5, 1, 1])
+    with x:
+        _parientes(exp, s, a)
+    with y:
+        _quitar(exp, s)
+
+
+def _familia(exp: dict, s: dict) -> None:
+    x, y, z = st.columns(3)
+    with x:
+        ui.lista(s["id"], "estado_civil", "estado_civil")
+    if s["estado_civil"] in CIVIL_CON_PAREJA:
+        with y:
+            ui.texto(s["id"], "doc_conyuge", "Documento de la pareja", maximo=15)
+        with z:
+            ui.lista(s["id"], "regimen", "regimen", solo=["03"] if s["estado_civil"] == "05" else ["01", "02"])
+        ui.texto(s["id"], "conyuge", "Nombre de la pareja", "Solo para el formato que firma. El Excel no lo pide.")
+
+
+def _parientes(exp: dict, s: dict, a: dict) -> None:
+    """Parentesco con otros socios: sus porcentajes se suman para llegar a 10%."""
+    otros = [t for t in exp["socios"] if t["id"] != s["id"] and not t["es_empresa"]]
+    s["parientes"] = [p for p in s["parientes"] if socio_por_id(exp, p["socio"])]
+    if not otros:
+        return
+    with st.popover(f"Parientes entre los socios{': ' + str(len(s['parientes'])) if s['parientes'] else ''}", icon=":material/family_restroom:"):
+        st.markdown("Si es cónyuge, conviviente o pariente de otro socio, SUNAT suma sus porcentajes para ver si llega a 10%.")
+        codigos = {c: n for c, n in CATALOGOS["relacion_titular"].items() if c <= "08"}
+        for t in otros:
+            actual = next((p for p in s["parientes"] if p["socio"] == t["id"]), None)
+            k = f"par.{exp['id']}.{st.session_state.vuelta}.{s['id']}.{t['id']}"
+            elegido = st.selectbox(ui.md(f"¿Qué es de {nombre_corto(exp, t)}?"), ["", *codigos], key=k, format_func=lambda c: codigos.get(c, "No son parientes"),
+                                   index=["", *codigos].index(actual["relacion"]) if actual and actual["relacion"] in codigos else 0)
+            if elegido != (actual["relacion"] if actual else ""):
+                s["parientes"] = [p for p in s["parientes"] if p["socio"] != t["id"]]
+                if elegido:
+                    s["parientes"].append({"socio": t["id"], "relacion": elegido, "fila": a["directo"] < 10})
+                sesion.cambio(f"Indicó parentesco de {nombre_corto(exp, s)}")
+                st.rerun()
+            if actual:
+                fila = st.checkbox("Agregar la fila «Indirecta Parentesco» en el Excel", value=actual["fila"], key=f"{k}.fila")
+                if fila != actual["fila"]:
+                    actual["fila"] = fila
+                    sesion.cambio()
+                    st.rerun()
+        st.caption("Con menos de 10% directo, la app agrega la fila porque de ella depende que califique. Con 10% o más es criterio del contador: "
+                   f"SUNAT pide declarar por separado la propiedad directa y la indirecta ({enlace('preguntas')}), pero no explica este caso. "
+                   "La lista de SUNAT no trae «hijo(a)».")
+
+
+def _quitar(exp: dict, s: dict) -> None:
+    with st.popover("Quitar", icon=":material/delete:"):
+        st.write(ui.md(f"¿Quitar a {nombre_corto(exp, s)} de los socios?"))
+        if st.button("Sí, quitar", key=f"quitar.{exp['id']}.{s['id']}", type="primary"):
+            nombre = nombre_corto(exp, s)
+            exp["socios"] = [x for x in exp["socios"] if x["id"] != s["id"]]
+            exp["conflictos"] = [c for c in exp["conflictos"] if c["donde"] != s["id"]]
+            sesion.cambio(f"Quitó a {nombre}")
+            sesion.refrescar()
+            st.rerun()

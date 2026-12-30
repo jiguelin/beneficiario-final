@@ -1,0 +1,158 @@
+"""Arma el ZIP que se lleva la persona: Excel oficial lleno, formatos para firmar, sustento e instrucciones."""
+from __future__ import annotations
+
+import io
+import re
+import unicodedata
+import zipfile
+from datetime import date
+
+from . import excel_sunat, impresos
+from .modelo import analizar, datos_socio, es_simplificado, filas, fmt, titulo
+from .parametros import CATALOGOS
+from .reglas import corta, que_me_toca
+from .validaciones import alertas_sin_revisar, bloqueos, clave_hallazgo, revisar
+
+CARPETA_EXCEL = "1 Excel de SUNAT/FV3800UtilitarioExcel"
+
+
+def nombre_seguro(texto: str) -> str:
+    """Solo letras, números, espacios, punto, guion y guion bajo: así Windows no cambia el nombre."""
+    t = unicodedata.normalize("NFKD", texto)
+    t = "".join(c for c in t if not unicodedata.combining(c))
+    t = re.sub(r"\b((?:[A-Za-z]\.){2,})", lambda m: m[0].replace(".", ""), t)  # S.A.C. → SAC
+    return re.sub(r"\s+", " ", re.sub(r"[^A-Za-z0-9 ._-]+", " ", t)).strip(" .-") or "Empresa"
+
+
+def general(exp: dict, toca: dict) -> dict:
+    e = exp["empresa"]
+    return {"ruc": e["ruc"], "periodo": toca["periodo"], "razon_social": e["razon_social"].strip(), "celular": re.sub(r"\s", "", e["celular"]),
+            "correo": e["correo"].strip(), "rectifica": toca["tipo"] in ("sustitutoria", "rectificatoria"),
+            "orden_anterior": exp["orden_anterior"].strip()}
+
+
+def excel_lleno(exp: dict, toca: dict) -> bytes:
+    base, g, f = excel_sunat.utilitario(), general(exp, toca), filas(exp)
+    listo = excel_sunat.llenar(base["xlsm"], g, f)
+    excel_sunat.comprobar(listo, g, f)
+    return listo
+
+
+def pasos_sol(exp: dict, periodo: str) -> list[str]:
+    """Subida a SUNAT Operaciones en Línea."""
+    comienzo = ["Entra a SUNAT Operaciones en Línea con la Clave SOL de la empresa.",
+                "Abre «Presentación de declaraciones informativas» y elige Formulario Virtual, FV3800.",
+                f"Escribe el periodo {periodo} y presiona ENTER."]
+    if es_simplificado(exp):
+        return comienzo + ["Marca «Formulario Simplificado» y copia los datos de la guía.", "Presiona Enviar.",
+                           "Descarga la constancia del Buzón Electrónico y súbela a esta app."]
+    return comienzo + ["Deja sin marcar «Formulario Simplificado».",
+                       "En «Archivo de Control» adjunta el ZIP que dice _CT_.",
+                       "En «Archivo Plano General» adjunta el ZIP que dice _GE_. Los dos deben ser de la misma generación.",
+                       "Presiona Enviar. No descomprimas ni cambies el nombre de los ZIP.",
+                       "Descarga la constancia del Buzón Electrónico y súbela a esta app."]
+
+
+PASOS_EXCEL = [
+    "Antes de extraer: clic derecho en este ZIP, Propiedades, marca «Desbloquear» y acepta. Si no aparece esa casilla, sigue.",
+    "Extrae todo el ZIP en una carpeta de una PC con Windows y Excel.",
+    "Abre el Excel de la carpeta «1 Excel de SUNAT». Si Excel lo pide, presiona «Habilitar edición» y «Habilitar contenido».",
+    "En la hoja BENEFICIARIOS mira que los datos estén bien y presiona «Generar Archivos Planos».",
+    "Si aparece un error de ruta o de aesshell, mueve la carpeta fuera de OneDrive, por ejemplo a C:\\FV3800, y repite.",
+    "En la misma carpeta aparecen dos ZIP: uno dice _CT_ y el otro _GE_. Si aparece un archivo de ERRORES, súbelo a esta app para ver qué corregir.",
+]
+
+
+def guia_simplificada(exp: dict) -> list[tuple[str, list[tuple[str, str]]]]:
+    """Datos para copiar en el formulario simplificado, por bloque."""
+    rep, e = exp["representante"], exp["empresa"]
+    bf = next(a for a in analizar(exp) if a["califica"])
+    s, d = bf["socio"], datos_socio(exp, bf["socio"])
+
+    def persona(p: dict, relacion: str) -> list[tuple[str, str]]:
+        return [("Documento", f"{CATALOGOS['tipo_doc'].get(p['tipo_doc'], '')}, {p['num_doc']}"), ("Nombres y apellidos", p["nombres"].upper()),
+                ("Fecha de nacimiento", corta(p["nacimiento"])), ("Nacionalidad", impresos._pais(p["nacionalidad"])), ("Domicilio", p["domicilio"]),
+                ("Relación con la empresa", CATALOGOS["relacion"].get(relacion, "")), ("Teléfono", p["telefono"]), ("Correo", p["correo"])]
+
+    beneficiario = persona(d, s["relacion"]) + [("Estado civil", CATALOGOS["estado_civil"].get(s["estado_civil"], ""))]
+    if s["estado_civil"] in ("02", "05"):
+        beneficiario += [("Documento del cónyuge", s["doc_conyuge"]), ("Régimen patrimonial", CATALOGOS["regimen"].get(s["regimen"], ""))]
+    participacion = [("Tipo de propiedad", "Directa"), ("Tipo de valor", CATALOGOS["tipo_valor"].get(s["tipo_valor"], "")),
+                     ("Número de valores", fmt(s["acciones"])), ("Porcentaje", fmt(bf["directo"])), ("Valor nominal", fmt(s["valor_nominal"])),
+                     ("Tipo de acciones", s["tipo_acciones"]), ("Fecha cierta", corta(s["fecha_cierta"])),
+                     ("Lugar de custodia", impresos._pais(s["custodia"])), ("Fecha del formato", corta(s["fecha_formato"]))]
+    return [("Empresa", [("RUC", e["ruc"]), ("Razón social", e["razon_social"]), ("Celular", e["celular"]), ("Correo", e["correo"])]),
+            ("Representante legal", persona(rep, rep["relacion"])), ("Beneficiario final", beneficiario), ("Participación", participacion)]
+
+
+def leeme(exp: dict, periodo: str) -> str:
+    lineas = [f"{titulo(exp)} - RUC {exp['empresa']['ruc']}", f"Beneficiario final, FV 3800, periodo {periodo}", ""]
+    if es_simplificado(exp):
+        lineas += ["Hay un solo beneficiario final, residente y con propiedad directa. Se declara en la web, sin Excel.", "", "DATOS PARA COPIAR"]
+        for bloque, datos in guia_simplificada(exp):
+            lineas += ["", bloque.upper()] + [f"  {k}: {v}" for k, v in datos]
+        lineas.append("")
+    else:
+        lineas += ["PRIMERO, EN EXCEL"] + [f"{i}. {p}" for i, p in enumerate(PASOS_EXCEL, 1)] + [""]
+    lineas += ["EN SUNAT OPERACIONES EN LÍNEA"] + [f"{i}. {p}" for i, p in enumerate(pasos_sol(exp, periodo), 1)]
+    lineas += ["", "PARA EL ARCHIVO DE LA EMPRESA",
+               "Cada beneficiario firma su formato (carpeta «2 Formatos para firmar») con certificación notarial o consular.",
+               "Los formatos y la hoja de sustento se guardan en la empresa; no se envían a SUNAT."]
+    return "\r\n".join(lineas) + "\r\n"
+
+
+def armar(exp: dict, autor: str, hoy: date) -> dict:
+    """Devuelve {nombre, zip, excel}. excel es None si corresponde el formulario simplificado."""
+    faltan = bloqueos(exp, hoy)
+    if faltan:
+        raise ValueError("Todavía no se puede generar: " + faltan[0])
+    toca = que_me_toca(exp, hoy)
+    periodo, simple = toca["periodo"], es_simplificado(exp)
+    excel = None if simple else excel_lleno(exp, toca)
+    revisadas = [h for h in revisar(exp, hoy) if h["nivel"] == "revisar" and clave_hallazgo(h) in exp["revisados"]]
+    revisadas += [h for h in alertas_sin_revisar(exp, hoy) if h not in revisadas]
+    base = f"{nombre_seguro(titulo(exp))} - FV3800 {periodo.replace('/', '-')}"
+    salida = io.BytesIO()
+    with zipfile.ZipFile(salida, "w", zipfile.ZIP_DEFLATED, compresslevel=6) as z:
+        z.writestr(f"{base}/LEEME - pasos.txt", "\ufeff" + leeme(exp, periodo))
+        if excel:
+            z.writestr(f"{base}/{CARPETA_EXCEL}/FV3800UtilitarioExcel.xlsm", excel)
+            z.writestr(f"{base}/{CARPETA_EXCEL}/aesshell.exe", excel_sunat.utilitario()["exe"])
+        for a in analizar(exp):
+            if a["califica"]:
+                quien = nombre_seguro(datos_socio(exp, a["socio"])["nombres"].title())
+                z.writestr(f"{base}/2 Formatos para firmar/Formato - {quien}.pdf", impresos.formato_bf(exp, a["socio"]))
+        z.writestr(f"{base}/3 Sustento/Hoja de sustento.pdf", impresos.hoja_sustento(exp, toca, revisadas, autor, hoy))
+    return {"nombre": f"{base}.zip", "zip": salida.getvalue(), "excel": excel, "periodo": periodo}
+
+
+# ── Antes de subir a SOL ──────────────────────────────────────────────────────
+def revisar_archivos(exp: dict, periodo: str, archivos: list[tuple[str, int]]) -> list[dict]:
+    """Mira nombre y peso de los CT y GE. No abre su contenido, que está cifrado."""
+    patron, vistos, avisos = re.compile(r"FV3800_(\d{6})_(\d{11})_(CT|GE)_(\d{8})_(\d{6})\.zip$", re.I), {}, []
+    for nombre, peso in archivos:
+        m = patron.search(nombre)
+        if not m:
+            avisos.append({"bien": False, "texto": f"{nombre}: no tiene el nombre que pone SUNAT. No lo renombres."})
+            continue
+        per, ruc, clase, dia, hora = m.groups()
+        clase = clase.upper()
+        vistos[clase] = (dia, hora)
+        if ruc != exp["empresa"]["ruc"]:
+            avisos.append({"bien": False, "texto": f"{nombre}: es del RUC {ruc}, no de esta empresa."})
+        if per != periodo.replace("/", ""):
+            avisos.append({"bien": False, "texto": f"{nombre}: es del periodo {per[:4]}/{per[4:]}, no de {periodo}."})
+        if peso > 2_000_000:
+            avisos.append({"bien": False, "texto": f"{nombre}: pesa más de 2 MB y SUNAT no lo acepta."})
+    faltan = {"CT", "GE"} - vistos.keys()
+    if faltan:
+        avisos.append({"bien": False, "texto": f"Falta el archivo {' y el '.join(sorted(faltan))}."})
+    elif vistos["CT"][0] != vistos["GE"][0] or abs(_segundos(vistos["CT"][1]) - _segundos(vistos["GE"][1])) > 120:
+        avisos.append({"bien": False, "texto": "El CT y el GE no son de la misma generación. Vuelve a generar los dos juntos."})
+    if not avisos:
+        avisos.append({"bien": True, "texto": f"Los dos archivos son de esta empresa, del periodo {periodo} y de la misma generación. Listos para subir."})
+    return avisos
+
+
+def _segundos(hora: str) -> int:
+    return int(hora[:2]) * 3600 + int(hora[2:4]) * 60 + int(hora[4:])
