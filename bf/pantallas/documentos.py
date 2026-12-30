@@ -8,6 +8,7 @@ from ..lectores import NOMBRES_TIPO
 from ..modelo import (anotar_pareja, anotar_socio_suelto, cambiar_representante, descartar_suelta, nombre_corto, nuevo, pareja_probable,
                       posibles_parejas, titulo)
 from ..validaciones import pendientes
+from . import pedir
 
 TIPOS_ARCHIVO = ["pdf", "zip", "jpg", "jpeg", "png", "webp", "xlsm", "xlsx", "txt"]
 
@@ -182,6 +183,7 @@ def mostrar() -> None:
         if aviso := st.session_state.pop("aviso_pareja", ""):
             st.success(ui.md(aviso), icon=":material/check_circle:")
         _quienes_son(exp)
+        pedir.seccion(exp)
         st.subheader("Documentos leídos")
         _lista(exp)
 

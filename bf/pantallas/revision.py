@@ -9,6 +9,7 @@ from ..modelo import (ETIQUETAS, TIPOS_EMPRESA, accionistas, agregar_socio, anal
 from ..parametros import CATALOGOS, enlace
 from ..reglas import a_fecha, corta
 from ..validaciones import clave_hallazgo, en_palabras, pendientes, revisar
+from . import pedir
 
 CIVIL_CON_PAREJA = ("02", "05")
 
@@ -92,11 +93,14 @@ def _que_falta(exp: dict) -> None:
             st.markdown("**Falta**")
             for linea in en_palabras(exp, faltan):
                 st.markdown(ui.md(linea))
+            pedir.boton(exp)
     if para_formato := [h for h in hallazgos if h["nivel"] == "formato"]:
         with st.expander("Para el formato firmado", expanded=False):
             st.caption("El formulario simplificado no pide estos datos. Son del formato que firma el beneficiario; lo que falte sale en blanco para llenarlo a mano.")
             for linea in en_palabras(exp, para_formato):
                 st.markdown(ui.md(linea))
+            if not faltan:  # si falta algo más, el botón ya está arriba
+                pedir.boton(exp)
     if alertas:
         with st.container(border=True):
             st.markdown(f"**Alertas: {len(alertas)}**")

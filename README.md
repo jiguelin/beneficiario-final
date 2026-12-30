@@ -1,6 +1,6 @@
 # Beneficiario final (FV 3800)
 
-App de Contadeus para preparar la declaración de beneficiario final de SUNAT. Lee los documentos de la empresa, dice qué periodo le toca y por qué, y entrega el Excel oficial lleno, los formatos para firmar y la hoja de sustento.
+App de Contadeus para preparar la declaración de beneficiario final de SUNAT. Lee los documentos de la empresa, dice qué periodo le toca y por qué, y entrega lo que corresponda: los datos para copiar en el formulario simplificado o el Excel oficial lleno, además de los formatos para firmar y la hoja de sustento. También arma el mensaje para pedirle al cliente lo que falta.
 
 No pide ni guarda la Clave SOL. La subida a SUNAT la hace una persona.
 
@@ -29,6 +29,7 @@ Las tablas de la base se crean solas la primera vez. Si cambias `requirements.tx
 | `bf/lectores.py` | Lectura de los PDF de SUNAT y del Excel FV 3800. Sin IA |
 | `bf/ia.py` | Lectura de escaneos y fotos con Claude |
 | `bf/validaciones.py` | Lo que falta, las alertas y las notas |
+| `bf/solicitud.py` | Mensaje para pedir datos al cliente, por WhatsApp o correo |
 | `bf/excel_sunat.py` | Llena el Excel oficial sin tocar sus macros |
 | `bf/impresos.py`, `bf/paquete.py` | PDF para firmar, hoja de sustento y ZIP final |
 | `bf/almacen.py` | Neon, memoria de la sesión y respaldo |
