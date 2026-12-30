@@ -4,8 +4,8 @@ from __future__ import annotations
 import streamlit as st
 
 from .. import sesion, ui
-from ..modelo import (ETIQUETAS, TIPOS_EMPRESA, accionistas, agregar_socio, analizar, declarar_pareja, escribir_a_mano, fmt, forma_de_presentar,
-                      nombre_corto, nombre_de, nombre_valores, objeto_de, pareja_declarada, pareja_es_socia, resolver, socio_por_id)
+from ..modelo import (ETIQUETAS, FUERA_DE_LISTA, TIPOS_EMPRESA, accionistas, agregar_socio, analizar, declarar_pareja, escribir_a_mano, fmt, forma_de_presentar,
+                      marcar_pariente, nombre_corto, nombre_de, nombre_parentesco, nombre_valores, objeto_de, pareja_declarada, pareja_es_socia, resolver, socio_por_id)
 from ..parametros import CATALOGOS, enlace
 from ..reglas import a_fecha, corta
 from ..validaciones import clave_hallazgo, en_palabras, pendientes, revisar
@@ -123,7 +123,7 @@ def _alerta(exp: dict, h: dict) -> None:
         sesion.cambio(f"{'Revisó' if visto else 'Desmarcó'} una alerta: {h['texto'][:120]}")
     if h.get("arreglo") and not visto and st.button(h["arreglo"]["texto"], key=f"ar.{k}"):
         if "pariente" in h["arreglo"]:
-            objeto_de(exp, h["donde"])["parientes"].append({"socio": h["arreglo"]["pariente"], "relacion": h["arreglo"]["relacion"], "fila": True})
+            marcar_pariente(exp, h["donde"], h["arreglo"]["pariente"], h["arreglo"]["relacion"])
             sesion.cambio(f"Indicó parentesco de {nombre_de(exp, h['donde'])}")
         else:
             escribir_a_mano(exp, h["donde"], h["arreglo"]["campo"], h["arreglo"]["valor"])
@@ -340,27 +340,30 @@ def _parientes(exp: dict, s: dict, a: dict) -> None:
     with st.popover(f"Parientes entre los socios{': ' + str(len(s['parientes'])) if s['parientes'] else ''}", icon=":material/family_restroom:"):
         st.markdown("Si es cónyuge, conviviente o pariente de otro socio, SUNAT suma sus porcentajes para ver si llega a 10%. "
                     "Cuenta hasta hermanos, abuelos y nietos, y los padres e hijos de la pareja. Los cuñados no.")
-        codigos = {c: n for c, n in CATALOGOS["relacion_titular"].items() if c <= "08"}
         for t in otros:
+            quien, otro = nombre_corto(exp, s), nombre_corto(exp, t)
+            opciones = {"": "No son parientes", "01": "Padre", "02": "Madre", "HP": f"Hijo(a) ({quien} es el padre)", "HM": f"Hijo(a) ({quien} es la madre)"}
+            opciones |= {c: nombre_parentesco(c) for c in ("08", "03", "04", "05", "06", "07", "YN", "PP")}
             actual = next((p for p in s["parientes"] if p["socio"] == t["id"]), None)
             k = f"par.{exp['id']}.{st.session_state.vuelta}.{s['id']}.{t['id']}"
-            elegido = st.selectbox(ui.md(f"¿Qué es de {nombre_corto(exp, t)}?"), ["", *codigos], key=k, format_func=lambda c: codigos.get(c, "No son parientes"),
-                                   index=["", *codigos].index(actual["relacion"]) if actual and actual["relacion"] in codigos else 0)
+            elegido = st.selectbox(ui.md(f"¿Qué es {otro} de {quien}?"), list(opciones), key=k, format_func=opciones.get,
+                                   index=list(opciones).index(actual["relacion"]) if actual and actual["relacion"] in opciones else 0)
             if elegido != (actual["relacion"] if actual else ""):
-                s["parientes"] = [p for p in s["parientes"] if p["socio"] != t["id"]]
-                if elegido:
-                    s["parientes"].append({"socio": t["id"], "relacion": elegido, "fila": a["directo"] < 10})
-                sesion.cambio(f"Indicó parentesco de {nombre_corto(exp, s)}")
+                marcar_pariente(exp, s["id"], t["id"], elegido)
+                sesion.cambio(f"Indicó parentesco entre {quien} y {otro}")
+                sesion.refrescar()
                 st.rerun()
-            if actual:
+            if actual and actual["relacion"] in FUERA_DE_LISTA:
+                st.caption("Ese vínculo no está en la lista de SUNAT, así que no se puede agregar su fila. El porcentaje igual se suma para ver si llega a 10%.")
+            elif actual:
                 fila = st.checkbox("Agregar la fila «Indirecta Parentesco» en el Excel", value=actual["fila"], key=f"{k}.fila")
                 if fila != actual["fila"]:
                     actual["fila"] = fila
                     sesion.cambio()
                     st.rerun()
-        st.caption("Con menos de 10% directo, la app agrega la fila porque de ella depende que califique. Con 10% o más es criterio del contador: "
-                   f"SUNAT pide declarar por separado la propiedad directa y la indirecta ({enlace('preguntas')}), pero no explica este caso. "
-                   "La lista de SUNAT no trae «hijo(a)».")
+        st.caption("Basta indicarlo en una ficha: la app lo anota también en la otra. Con menos de 10% directo, la fila se agrega sola porque de ella depende que "
+                   f"califique. Con 10% o más es criterio del contador: SUNAT pide declarar por separado la propiedad directa y la indirecta ({enlace('preguntas')}), "
+                   "pero no explica este caso.")
 
 
 def _quitar(exp: dict, s: dict) -> None:

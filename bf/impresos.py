@@ -11,7 +11,7 @@ from reportlab.lib.styles import ParagraphStyle
 from reportlab.lib.units import mm
 from reportlab.platypus import KeepTogether, Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle
 
-from .modelo import (analizar, cambios, datos_socio, fmt, forma_de_presentar, foto, pareja_declarada, pareja_es_socia, socio_por_id,
+from .modelo import (analizar, cambios, datos_socio, fmt, forma_de_presentar, foto, nombre_parentesco, pareja_declarada, pareja_es_socia, socio_por_id,
                      titulo)
 from .parametros import CATALOGOS, FUENTES
 from .reglas import ETIQUETA_SUMA, calcular_ingresos, corta, corte, estado_plazo, larga, nombre_periodo
@@ -129,7 +129,7 @@ def formato_bf(exp: dict, socio: dict) -> bytes:
                      P(f"{casilla(indirecta and yo['directo'] + yo['familia'] >= 10)} SÍ&nbsp;&nbsp;&nbsp;&nbsp; "
                        f"{casilla(not (indirecta and yo['directo'] + yo['familia'] >= 10))} NO")],
                     ["3.1 A través de quién", P("<br/>".join(
-                        f"{esc(datos_socio(exp, t)['nombres'].upper())}: {esc(CATALOGOS['relacion_titular'].get(p['relacion'], ''))}, documento "
+                        f"{esc(datos_socio(exp, t)['nombres'].upper())}: {esc(nombre_parentesco(p['relacion']))}, documento "
                         f"{esc(datos_socio(exp, t)['num_doc'])}" for p, t in parientes)) if indirecta else "No corresponde"]], [.42, .58]),
             Spacer(1, 3), P("3.2.1 Personas que conforman el capital de la persona jurídica", CHICO), Spacer(1, 2),
             _tabla([["N.°", "Fecha cierta", "Nombres y apellidos, o razón social", "Valor nominal (S/)", "% directo", "¿Es beneficiario final?"]] +
@@ -186,7 +186,7 @@ def hoja_sustento(exp: dict, toca: dict, alertas: list[dict], autor: str, hoy: d
             t = socio_por_id(exp, p["socio"])
             if t:
                 criterios.append(f"{datos_socio(exp, a['socio'])['nombres'].title()} y {datos_socio(exp, t)['nombres'].title()}: "
-                                 f"{CATALOGOS['relacion_titular'].get(p['relacion'], 'parentesco').lower()}. " +
+                                 f"{(nombre_parentesco(p['relacion']) or 'parentesco').lower()}. " +
                                  ("Se agregó la fila de propiedad indirecta por parentesco." if p["fila"] else
                                   "No se agregó fila por parentesco: cada uno se declara por su propiedad directa."))
         s = a["socio"]

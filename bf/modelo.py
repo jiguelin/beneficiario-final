@@ -5,6 +5,7 @@ import re
 import unicodedata
 import uuid
 
+from .parametros import CATALOGOS
 from .reglas import a_fecha, porcentajes
 
 ETIQUETAS = {
@@ -624,6 +625,26 @@ def completar_acciones(exp: dict) -> None:
             poner(exp, s["id"], "acciones", valor, "capital × porcentaje", "calculo")
 
 
+# Qué es el otro socio de esta persona. SUNAT habla de tener acciones «por intermedio de sus parientes»: el código nombra a ese pariente.
+# Su lista no trae estos cuatro vínculos, pero cuentan igual para sumar porcentajes.
+FUERA_DE_LISTA = {"HP": "Hijo(a)", "HM": "Hijo(a)", "YN": "Yerno o nuera", "PP": "Cónyuge de su padre o madre"}
+AL_REVES = {"01": "HP", "HP": "01", "02": "HM", "HM": "02", "03": "03", "04": "05", "05": "04", "06": "YN", "YN": "06", "07": "PP", "PP": "07", "08": "08"}
+
+
+def nombre_parentesco(codigo: str) -> str:
+    return FUERA_DE_LISTA.get(codigo) or CATALOGOS["relacion_titular"].get(codigo, "")
+
+
+def marcar_pariente(exp: dict, sid: str, tid: str, relacion: str) -> None:
+    """tid es (padre, madre, hijo…) de sid. Lo anota en las dos fichas; relacion vacía lo quita de las dos."""
+    pct = porcentaje_por_socio(exp)
+    for uno, otro, codigo in ((sid, tid, relacion), (tid, sid, AL_REVES.get(relacion, ""))):
+        s = socio_por_id(exp, uno)
+        s["parientes"] = [p for p in s["parientes"] if p["socio"] != otro]
+        if codigo:
+            s["parientes"].append({"socio": otro, "relacion": codigo, "fila": codigo not in FUERA_DE_LISTA and (pct.get(uno) or 0) < MINIMO})
+
+
 def analizar(exp: dict) -> list[dict]:
     """Por socio: porcentaje directo, el de sus parientes, si es beneficiario final y por qué."""
     pct = porcentaje_por_socio(exp)
@@ -730,7 +751,7 @@ def filas(exp: dict) -> list[dict]:
             salida.append({**base, "R": "01", **_valores(s, a["directo"], s["fecha_formato"])})
         for p in s["parientes"]:
             titular = socio_por_id(exp, p["socio"])
-            if titular and p["fila"]:
+            if titular and p["fila"] and p["relacion"] not in FUERA_DE_LISTA:
                 t = datos_socio(exp, titular)
                 salida.append({**base, "R": "02", "S": p["relacion"], "T": t["tipo_doc"], "U": plano_doc(t["num_doc"]),
                                **_valores(titular, pct.get(titular["id"]) or 0, s["fecha_formato"])})

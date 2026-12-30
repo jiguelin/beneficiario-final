@@ -7,7 +7,7 @@ from __future__ import annotations
 import re
 from datetime import date
 
-from .modelo import (CAMPOS_PERSONA, ETIQUETAS, MINIMO, TIPOS_EMPRESA, accionistas, analizar, cambios, datos_socio, es_simplificado, fmt, foto, nombre_corto, nombre_de, nombre_valores,
+from .modelo import (CAMPOS_PERSONA, ETIQUETAS, MINIMO, FUERA_DE_LISTA, TIPOS_EMPRESA, accionistas, analizar, cambios, datos_socio, es_simplificado, fmt, foto, nombre_corto, nombre_de, nombre_parentesco, nombre_valores,
                      plano, plano_doc, porcentaje_por_socio)
 from .reglas import a_fecha, corta, corte, estado_plazo, nombre_periodo, que_me_toca, ruc_valido, vencimiento
 
@@ -210,6 +210,9 @@ def _socios(h: Hallazgos, exp: dict, periodo: str | None, hoy: date) -> None:
             h.falta(s["id"], "La fecha del formato no puede ser posterior a hoy.", "fecha_formato")
         if formato and cierta and formato < cierta:
             h.revisar(s["id"], f"El formato tiene fecha {corta(formato)}, antes de la fecha cierta ({corta(cierta)}).", "fecha_formato")
+        if a["directo"] < MINIMO and s["parientes"] and all(p["relacion"] in FUERA_DE_LISTA for p in s["parientes"]):
+            h.revisar(s["id"], f"{quien} llega a 10% sumando a sus parientes, pero la lista de SUNAT no trae ese vínculo "
+                               f"({nombre_parentesco(s['parientes'][0]['relacion']).lower()}). El Excel sale solo con su propiedad directa. Consulta a SUNAT cómo indicarlo.")
         for p in s["parientes"]:
             if p["fila"] and not p["relacion"]:
                 h.falta(s["id"], "Falta indicar el parentesco con el otro socio.")

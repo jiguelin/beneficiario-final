@@ -25,6 +25,8 @@ def contenido(exp: dict, donde: str) -> None:
         st.caption("Elige al menos una cosa.")
         return
     m = solicitud.mensaje(exp, sesion.hoy(), {p: partes[p] for p in partes if p in elegidas}, sesion.autor(), canal == "WhatsApp", motivos)
+    if nota := solicitud.nota_interna(exp, sesion.hoy()):
+        st.warning(f"**Solo para el equipo, no va en el mensaje.** {nota}", icon=":material/lock:")
     if canal == "Correo":
         st.caption("Asunto")
         st.code(m["asunto"], language=None, wrap_lines=True)

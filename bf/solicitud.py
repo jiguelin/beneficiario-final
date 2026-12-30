@@ -145,23 +145,34 @@ def _linea(punto: dict, negrita, motivos: bool) -> str:
     return " ".join(x for x in (f"- {negrita(punto['pide'] + ':')}", para, punto["extra"]) if x)
 
 
-def _multa_minima(vence: date | None, hoy: date) -> str:
+def _vence(exp: dict, toca: dict, hoy: date) -> date | None:
+    if not toca.get("periodo") or not exp["empresa"]["ruc"]:
+        return None
+    return estado_plazo(toca["periodo"], exp["empresa"]["ruc"], hoy, exp["buen_contribuyente"], toca.get("limite"))["vence"]
+
+
+def nota_interna(exp: dict, hoy: date) -> str:
+    """Plazo y multa, solo para el equipo. No va en el mensaje: asusta al cliente."""
+    toca = que_me_toca(exp, hoy)
+    if toca["tipo"] in CORRIGE:
+        return ""
+    vence = _vence(exp, toca, hoy)
     uit = (multa(vence) or {}).get("uit") if vence else UIT.get(hoy.year)
-    return "La multa por no presentarla es de 5 UIT como mínimo" + (f" (S/ {5 * uit:,.0f})." if uit else ".")
+    plazo = f"El plazo {'venció' if vence < hoy else 'vence'} el {corta(vence)}. " if vence else ""
+    return (f"{plazo}La multa por no presentar es 0.6% de los ingresos netos, con un mínimo de 5 UIT" + (f" (S/ {5 * uit:,.0f})" if uit else "") +
+            ". Si se presenta antes de que SUNAT notifique, se rebaja 100%.")
 
 
 def mensaje(exp: dict, hoy: date, partes: dict[str, list[dict]], autor: str = "", whatsapp: bool = True, motivos: bool = True) -> dict:
     """{'asunto', 'texto'} listo para pegar. En WhatsApp los asteriscos salen como negrita."""
     negrita = (lambda t: f"*{t}*") if whatsapp else (lambda t: t)
     empresa, toca = exp["empresa"]["razon_social"].strip() or "su empresa", que_me_toca(exp, hoy)
-    periodo = toca.get("periodo")
-    vence = estado_plazo(periodo, exp["empresa"]["ruc"], hoy, exp["buen_contribuyente"], toca.get("limite"))["vence"] if periodo and exp["empresa"]["ruc"] else None
+    vence = _vence(exp, toca, hoy)
     declaracion = f"la {negrita('Declaración de Beneficiario Final')} (Formulario Virtual 3800) de {negrita(empresa)} ante SUNAT"
     lineas = ["Estimados, buen día.", ""]
     if motivos:
-        castigo = "" if toca["tipo"] in CORRIGE else " " + _multa_minima(vence, hoy)
         lineas += [f"Debemos presentar {declaracion}. Es obligatoria por ley (Decreto Legislativo 1372): SUNAT pide identificar a los beneficiarios finales, "
-                   f"es decir, a las personas que tienen 10% o más de cada empresa o que la controlan.{castigo}", "", "Por favor, envíennos lo siguiente. En cada punto les indicamos el motivo:", ""]
+                   f"es decir, a las personas que tienen 10% o más de cada empresa o que la controlan.", "", "Por favor, envíennos lo siguiente. En cada punto les indicamos el motivo:", ""]
     else:
         lineas += [f"Para presentar {declaracion}, necesitamos que nos envíen lo siguiente:", ""]
     for i, b in enumerate((b for grupo in partes.values() for b in grupo), 1):
@@ -170,7 +181,7 @@ def mensaje(exp: dict, hoy: date, partes: dict[str, list[dict]], autor: str = ""
             lineas.append(f"De: {'; '.join(b['de'])}.")
         lineas += [_linea(p, negrita, motivos) for p in b["puntos"]] + [""]
     plazo = f"El plazo de SUNAT vence el {corta(vence)}. " if vence and vence >= hoy else ""
-    lineas += [f"{plazo}Les agradeceremos enviarlo lo antes posible{'' if motivos else ' para evitar multas'}. Las fotos deben verse completas y legibles.", ""]
+    lineas += [f"{plazo}Les agradeceremos enviarlo lo antes posible. Las fotos deben verse completas y legibles.", ""]
     if "personas" in partes or "pareja" in partes:
         lineas += ["Con estos datos prepararemos el formato que cada beneficiario final debe firmar ante notario. Se lo enviaremos después.", ""]
     lineas += ["Cualquier duda, me pueden escribir o llamar con total confianza.", "", "¡Muchas gracias!"]

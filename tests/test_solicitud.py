@@ -92,15 +92,26 @@ def test_con_excel_no_falta_pedir_nada_de_lo_que_bloquea(recien, hoy):
             assert pedido[h["campo"]] in t["Datos del gerente" if h["donde"] == "rep" else "Datos personales"], h
 
 
-def test_el_motivo_general_dice_la_ley_y_la_multa(recien, hoy):
+def test_la_multa_nunca_va_en_el_mensaje_al_cliente(recien, hoy):
+    """Asusta al cliente: es solo para el equipo."""
+    for motivos in (True, False):
+        for whatsapp in (True, False):
+            t = _texto(recien, hoy, motivos=motivos, whatsapp=whatsapp)
+            assert "multa" not in t.lower() and "UIT" not in t
     t = _texto(recien, hoy)
-    assert "Decreto Legislativo 1372" in t and "beneficiarios finales, es decir, a las personas" in t and "5 UIT como mínimo (S/ 27,500)" in t
-    recien.update(situacion="error", periodo_anterior="2026/09")  # al corregir ya está presentada: se pide la constancia y no se habla de esa multa
-    t = _texto(recien, hoy)
-    assert "Constancia de la última declaración" in t and "multa por no presentarla" not in t
+    assert "Decreto Legislativo 1372" in t and "beneficiarios finales, es decir, a las personas" in t
+    assert "mínimo de 5 UIT (S/ 27,500)" in solicitud.nota_interna(recien, hoy)
 
 
-def test_la_multa_usa_la_uit_del_anio_en_que_vence():
-    assert solicitud._multa_minima(date(2026, 1, 20), date(2027, 2, 1)).endswith("(S/ 27,500).")
-    assert solicitud._multa_minima(date(2027, 1, 20), date(2026, 12, 30)).endswith("(S/ 28,500).")
-    assert solicitud._multa_minima(None, date(2040, 1, 1)) == "La multa por no presentarla es de 5 UIT como mínimo."  # sin la UIT del año no da soles
+def test_al_corregir_se_pide_la_constancia(recien, hoy):
+    recien.update(situacion="error", periodo_anterior="2026/09")
+    assert "Constancia de la última declaración" in _texto(recien, hoy)
+    assert solicitud.nota_interna(recien, hoy) == ""  # ya está presentada
+
+
+def test_la_nota_interna_usa_la_uit_del_anio_en_que_vence(recien, hoy):
+    recien.update(sin_declaraciones_2024=True)
+    recien["empresa"]["fecha_inscripcion"] = "2026-12-05"  # le toca 2026/12, que vence en enero
+    nota = solicitud.nota_interna(recien, hoy)
+    assert "/01/2027" in nota and "(S/ 28,500)" in nota
+    assert "S/" not in solicitud.nota_interna(modelo.nuevo(), date(2040, 1, 1))  # sin la UIT del año no da soles
