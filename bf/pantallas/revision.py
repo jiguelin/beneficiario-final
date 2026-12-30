@@ -5,7 +5,7 @@ import streamlit as st
 
 from .. import sesion, ui
 from ..modelo import (ETIQUETAS, TIPOS_EMPRESA, accionistas, agregar_socio, analizar, declarar_pareja, escribir_a_mano, fmt, forma_de_presentar,
-                      nombre_corto, nombre_de, objeto_de, pareja_declarada, pareja_es_socia, resolver, socio_por_id)
+                      nombre_corto, nombre_de, nombre_valores, objeto_de, pareja_declarada, pareja_es_socia, resolver, socio_por_id)
 from ..parametros import CATALOGOS, enlace
 from ..reglas import a_fecha, corta
 from ..validaciones import clave_hallazgo, en_palabras, pendientes, revisar
@@ -231,9 +231,13 @@ def _socio(exp: dict, s: dict, a: dict) -> None:
     if s["sin_acciones"]:
         _solo_pareja(exp, s)
         return
+    if exp["empresa"]["tipo"] == "EIRL" and not s["acciones"]:
+        st.caption("Una E.I.R.L. no tiene acciones. Lo práctico es poner como derechos el capital de la escritura, con valor nominal de S/ 1. "
+                   "SUNAT pide el dato, pero no explica cómo llenarlo en una E.I.R.L.")
     x, y, z = st.columns(3)
     with x:
-        ui.numero(sid, "acciones", {"02": "Participaciones", "03": "Derechos"}.get(s["tipo_valor"], "Acciones"), "Cuántas tiene.")
+        ui.numero(sid, "acciones", nombre_valores(s["tipo_valor"]),
+                  "En una E.I.R.L., el capital en soles." if exp["empresa"]["tipo"] == "EIRL" else "Cuántas tiene.")
     with y:
         ui.numero(sid, "valor_nominal", "Valor nominal (S/)", ui.EXPLICA["valor_nominal"])
     with z:

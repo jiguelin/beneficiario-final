@@ -130,6 +130,10 @@ def valor_segun_tipo(tipo: str) -> str:
     return {"SRL": "02", "EIRL": "03"}.get(tipo, "01")
 
 
+def nombre_valores(tipo_valor: str) -> str:
+    return {"02": "Participaciones", "03": "Derechos"}.get(tipo_valor, "Acciones")
+
+
 def relacion_cargo(cargo: str) -> str:
     c = plano(cargo)
     for patron, codigo in (("TITULAR", "10"), ("GERENTE GENERAL", "05"), ("SUB ?GERENTE", "07"), ("GERENTE", "06"),

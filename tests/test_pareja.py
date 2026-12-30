@@ -127,3 +127,14 @@ def test_expediente_guardado_antes_toma_el_dato_al_volver_a_subir_la_ficha():
     carga.aplicar(e, [x])
     e.update(buen_contribuyente=False, buen_desde="")
     assert carga.aplicar(e, [x]) == [] and e["buen_contribuyente"] and len(e["documentos"]) == 1
+
+
+def test_eirl_con_solo_la_ficha_va_por_el_simplificado(hoy):
+    e = modelo.nuevo()
+    e["empresa"].update(razon_social="EJEMPLO E.I.R.L.", tipo="EIRL")
+    titular = {"tipo_doc": "01", "num_doc": "70000001", "nombres": "ANA PRUEBA INVENTADA", "relacion": "41", "porcentaje": 100.0}
+    modelo.fusionar(e, {"tipo": "ficha_ruc", "via": "texto", "socios": [titular], "representante": {"num_doc": "70000001", "relacion": "10"}}, "ficha.pdf")
+    assert modelo.forma_de_presentar(e)["simple"] is True
+    s = e["socios"][0]
+    assert s["es_rep"] and s["tipo_valor"] == "03"
+    assert "Falta: derechos." in {h["texto"] for h in validaciones.revisar(e, hoy)}

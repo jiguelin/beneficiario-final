@@ -7,7 +7,7 @@ from __future__ import annotations
 import re
 from datetime import date
 
-from .modelo import (CAMPOS_PERSONA, ETIQUETAS, MINIMO, TIPOS_EMPRESA, accionistas, analizar, cambios, datos_socio, fmt, foto, nombre_corto, nombre_de,
+from .modelo import (CAMPOS_PERSONA, ETIQUETAS, MINIMO, TIPOS_EMPRESA, accionistas, analizar, cambios, datos_socio, fmt, foto, nombre_corto, nombre_de, nombre_valores,
                      plano, plano_doc, porcentaje_por_socio)
 from .reglas import a_fecha, corta, corte, estado_plazo, nombre_periodo, que_me_toca, ruc_valido, vencimiento
 
@@ -182,7 +182,8 @@ def _socios(h: Hallazgos, exp: dict, periodo: str | None, hoy: date) -> None:
         for campo in ("estado_civil", "fecha_formato") if s["sin_acciones"] else \
                 ("estado_civil", "acciones", "valor_nominal", "tipo_acciones", "fecha_cierta", "custodia", "fecha_formato"):
             if not s.get(campo):
-                h.falta(s["id"], f"Falta: {ETIQUETAS[campo].lower()}.", campo)
+                nombre = nombre_valores(s["tipo_valor"]) if campo == "acciones" else ETIQUETAS[campo]
+                h.falta(s["id"], f"Falta: {nombre.lower()}.", campo)
         if s["estado_civil"] in ("02", "05"):
             for campo in ("doc_conyuge", "regimen"):
                 if not s[campo]:
