@@ -18,7 +18,7 @@ ETIQUETAS = {
     "acciones": "Acciones", "porcentaje": "Porcentaje", "valor_nominal": "Valor nominal",
     "tipo_acciones": "Tipo de acciones", "fecha_cierta": "Fecha cierta", "custodia": "Lugar de custodia",
     "fecha_formato": "Fecha del formato", "tipo_valor": "Tipo de valor", "es_residente": "Reside en Perú",
-    "pais_residencia": "País de residencia", "capital": "Capital social",
+    "pais_residencia": "País de residencia", "pais_origen": "País de origen", "capital": "Capital social",
 }
 
 CAMPOS_PERSONA = ["es_residente", "tipo_doc", "num_doc", "nombres", "pais_residencia", "nacimiento", "nacionalidad",
@@ -39,7 +39,7 @@ def socio_vacio() -> dict:
     s.update(id=uuid.uuid4().hex[:6], es_rep=False, es_empresa=False, estado_civil="", conyuge="", doc_conyuge="",
              regimen="", tipo_valor="01", acciones=None, porcentaje=None, valor_nominal=1.0,
              tipo_acciones="CON DERECHO A VOTO", fecha_cierta="", custodia="PE", fecha_formato="", parientes=[], fuentes=[],
-             sin_acciones=False, pareja={})
+             sin_acciones=False, pareja={}, detras=False, duenos=[], pais_origen="")
     return s
 
 
@@ -98,6 +98,13 @@ def plano(texto) -> str:
 
 def mismas_palabras(a: str, b: str) -> bool:
     return sorted(re.findall(r"\w+", plano(a))) == sorted(re.findall(r"\w+", plano(b)))
+
+
+def nombre_cortado(a: str, b: str) -> bool:
+    """«ANA DEL CA PRUEBA» y «ANA DEL CARMEN PRUEBA»: SUNAT corta los nombres largos en sus formularios."""
+    x, y = sorted((plano(a).split(), plano(b).split()), key=lambda n: len("".join(n)))
+    distintas = [(c, larga) for c, larga in zip(x, y) if c != larga]
+    return len(x) == len(y) > 2 and len(distintas) == 1 and distintas[0][1].startswith(distintas[0][0]) and len(distintas[0][0]) > 1
 
 
 PARTICULAS = {"DE", "DEL", "LA", "LAS", "LOS", "SAN", "SANTA", "VDA", "Y"}
@@ -207,16 +214,19 @@ def buscar_socio(exp: dict, num_doc: str, nombres: str = "") -> dict | None:
 
 
 def accionistas(exp: dict) -> list[dict]:
-    """Los socios de verdad: sin la pareja que se declara solo por propiedad indirecta."""
-    return [s for s in exp["socios"] if not s["sin_acciones"]]
+    """Los socios de verdad: sin la pareja que se declara solo por propiedad indirecta ni los dueños de una empresa socia."""
+    return [s for s in exp["socios"] if not s["sin_acciones"] and not s["detras"]]
 
 
 def objeto_de(exp: dict, donde: str) -> dict | None:
-    """'empresa', 'rep' o el id de un socio → el diccionario donde vive el dato."""
+    """'empresa', 'rep', el id de un socio o «empresa>dueño» → el diccionario donde vive el dato."""
     if donde == "empresa":
         return exp["empresa"]
     if donde == "rep":
         return exp["representante"]
+    if ">" in donde:
+        eid, sid = donde.split(">")
+        return next((d for d in (socio_por_id(exp, eid) or {"duenos": []})["duenos"] if d["socio"] == sid), None)
     return socio_por_id(exp, donde)
 
 
@@ -225,13 +235,16 @@ def nombre_de(exp: dict, donde: str) -> str:
         return "Empresa"
     if donde == "rep":
         return "Representante legal"
+    if ">" in donde:
+        eid, sid = donde.split(">")
+        return f"{nombre_de(exp, sid)} en {nombre_de(exp, eid)}"
     s = socio_por_id(exp, donde)
     return nombre_corto(exp, s) if s else "Socio retirado"
 
 
 # ── Mezclar lo leído ──────────────────────────────────────────────────────────
 NUMERICOS = ("acciones", "porcentaje", "valor_nominal", "capital")
-SUPUESTOS = {("tipo_doc", "01"), ("nacionalidad", "PE"), ("valor_nominal", 1.0), ("tipo_valor", "01"),
+SUPUESTOS = {("tipo_doc", "01"), ("tipo_doc", "08"), ("es_residente", False), ("nacionalidad", "PE"), ("valor_nominal", 1.0), ("tipo_valor", "01"),
              ("tipo_acciones", "CON DERECHO A VOTO"), ("custodia", "PE"), ("es_residente", True)}
 POR_CONFIRMAR = ("claude", "orden", "calculo")
 
@@ -250,7 +263,7 @@ def iguales(campo: str, a, b) -> bool:
         except (TypeError, ValueError):
             return False
     if campo in ("nombres", "conyuge"):
-        return mismas_palabras(a, b)
+        return mismas_palabras(a, b) or nombre_cortado(a, b)
     if campo == "razon_social":
         return _razon_base(a) == _razon_base(b)
     if campo == "domicilio":  # la misma dirección se escribe de muchas maneras
@@ -290,6 +303,8 @@ def poner(exp: dict, donde: str, campo: str, valor, doc: str, via: str) -> None:
     elif iguales(campo, actual, valor):
         if campo == "nombres" and via_actual == "orden" and via != "orden":
             escribir()  # el DNI separa nombres y apellidos; la Ficha RUC no
+        elif campo == "nombres" and nombre_cortado(actual, valor) and len(plano(valor)) > len(plano(actual)):
+            escribir()
         elif via in ("texto", "excel") and via_actual in ("claude", "calculo") and campo in pendientes:
             pendientes.remove(campo)  # un segundo documento dice lo mismo
     elif via_actual in ("calculo", "sugerida") and via not in ("calculo", "sugerida"):
@@ -405,6 +420,8 @@ def anotar_buen_contribuyente(exp: dict, lectura: dict) -> bool:
 def fusionar(exp: dict, lectura: dict, doc: str) -> list[str]:
     """Pasa al expediente lo leído de un documento. Devuelve, en palabras, qué se tomó."""
     via, tomado = lectura.get("via", "texto"), []
+    if socia := empresa_socia_de(exp, lectura):
+        return _fusionar_socia(exp, socia, lectura, doc)
 
     if anotar_buen_contribuyente(exp, lectura):
         tomado.append("régimen de buenos contribuyentes")
@@ -448,7 +465,7 @@ def fusionar(exp: dict, lectura: dict, doc: str) -> list[str]:
         if s.get("es_empresa"):
             existente.update(es_empresa=True, es_residente=s.get("es_residente", True))
         if s.get("acciones") or s.get("porcentaje"):
-            existente["sin_acciones"] = False
+            existente["sin_acciones"] = existente["detras"] = False
         if lectura.get("tipo") not in existente["fuentes"]:
             existente["fuentes"].append(lectura.get("tipo"))
         for campo, valor in s.items():
@@ -526,8 +543,9 @@ def _acomodar_persona(exp: dict, p: dict, doc: str, via: str) -> str:
         for campo in CAMPOS_PERSONA:
             poner(exp, "rep", campo, p.get(campo), doc, via)
     if socio:
+        suyo = _para_no_residente(socio, p)
         for campo in CAMPOS_SOCIO + ([] if socio["es_rep"] else CAMPOS_PERSONA):
-            poner(exp, socio["id"], campo, p.get(campo), doc, via)
+            poner(exp, socio["id"], campo, suyo.get(campo), doc, via)
     if es_del_rep or socio:
         return f"datos de {nombres.title() or num}"
     for s in exp["socios"]:
@@ -594,6 +612,15 @@ def anotar_socio_suelto(exp: dict, indice: int) -> str:
     return (p.get("nombres") or "").title()
 
 
+def anotar_dueno_suelto(exp: dict, indice: int, eid: str) -> str:
+    """El documento suelto es de un dueño de la empresa socia."""
+    p = exp["personas_sueltas"].pop(indice)
+    s = agregar_dueno(exp, eid)
+    _acomodar_en(exp, s, _para_no_residente(s, p))
+    _cambiar_tomado(exp, p, f"datos de {(p.get('nombres') or p.get('num_doc') or '').title()}")
+    return (p.get("nombres") or "").title()
+
+
 def descartar_suelta(exp: dict, indice: int) -> None:
     p = exp["personas_sueltas"].pop(indice)
     _cambiar_tomado(exp, p, f"documento de {(p.get('nombres') or p.get('num_doc') or '').title()}, que no va en esta declaración")
@@ -635,6 +662,206 @@ def declarar_pareja(exp: dict, sid: str) -> dict:
     return nueva
 
 
+# ── Empresas socias: quién está detrás ────────────────────────────────────────
+def es_dueno(exp: dict, sid: str) -> bool:
+    """¿Figura entre los dueños de alguna empresa del expediente?"""
+    return any(d["socio"] == sid for s in exp["socios"] for d in s["duenos"])
+
+
+def agregar_dueno(exp: dict, eid: str, es_empresa: bool = False, sid: str = "") -> dict:
+    """Dueño de una empresa socia: alguien nuevo, o alguien que ya está en el expediente (sid)."""
+    empresa, s = socio_por_id(exp, eid), socio_por_id(exp, sid) if sid else None
+    if not s:
+        s = socio_vacio()
+        s.update(detras=True, es_empresa=es_empresa)
+        if not empresa["es_residente"]:  # lo usual; se cambia en su ficha
+            s.update(es_residente=False, tipo_doc="08", nacionalidad="")
+        elif es_empresa:
+            s["tipo_doc"] = "06"
+        exp["socios"].append(s)
+    if not any(d["socio"] == s["id"] for d in empresa["duenos"]):
+        empresa["duenos"].append({"socio": s["id"], "porcentaje": None, "origen": {}, "pendientes": []})
+    return s
+
+
+def pueden_ser_duenos(exp: dict, eid: str) -> list[dict]:
+    """Quienes ya están en el expediente y pueden ser también dueños de esta empresa. Una empresa no puede ser dueña de sí misma, ni en cadena."""
+    def debajo(sid: str, vistos: set) -> set:
+        for d in (socio_por_id(exp, sid) or {"duenos": []})["duenos"]:
+            if d["socio"] not in vistos:
+                vistos.add(d["socio"])
+                debajo(d["socio"], vistos)
+        return vistos
+    ya = {d["socio"] for d in socio_por_id(exp, eid)["duenos"]}
+    return [s for s in exp["socios"] if s["id"] != eid and s["id"] not in ya and eid not in debajo(s["id"], set())
+            and (datos_socio(exp, s)["nombres"] or datos_socio(exp, s)["num_doc"])]
+
+
+def quitar_dueno(exp: dict, eid: str, sid: str) -> None:
+    empresa = socio_por_id(exp, eid)
+    empresa["duenos"] = [d for d in empresa["duenos"] if d["socio"] != sid]
+    _limpiar_duenos(exp)
+
+
+def quitar_socio(exp: dict, sid: str) -> None:
+    """Lo saca de los socios. Si además es dueño de una empresa socia, su ficha queda solo como dueño."""
+    s = socio_por_id(exp, sid)
+    if not s["detras"] and es_dueno(exp, sid):
+        s.update(detras=True, sin_acciones=False, acciones=None, porcentaje=None)
+    else:
+        exp["socios"] = [x for x in exp["socios"] if x["id"] != sid]
+    _limpiar_duenos(exp)
+
+
+def _limpiar_duenos(exp: dict) -> None:
+    """Quita los vínculos con quien ya no está y las fichas que solo existían como dueños de una empresa retirada."""
+    while True:
+        ids = {s["id"] for s in exp["socios"]}
+        for s in exp["socios"]:
+            s["duenos"] = [d for d in s["duenos"] if d["socio"] in ids]
+        quedan = [s for s in exp["socios"] if not s["detras"] or es_dueno(exp, s["id"])]
+        if len(quedan) == len(exp["socios"]):
+            break
+        exp["socios"] = quedan
+    exp["conflictos"] = [c for c in exp["conflictos"] if objeto_de(exp, c["donde"]) is not None]
+
+
+def _para_no_residente(s: dict, p: dict) -> dict:
+    """De quien no reside en Perú, el Excel acepta TIN u ID: su pasaporte o su documento de otro país va como ID. Si ya tiene TIN, se queda con el TIN."""
+    if s["es_residente"] or p.get("tipo_doc") not in ("01", "04", "07", "09"):
+        return p
+    if s["tipo_doc"] == "08" and s["num_doc"]:
+        return {k: v for k, v in p.items() if k not in ("tipo_doc", "num_doc")}
+    return {**p, "tipo_doc": "09"}
+
+
+def empresa_socia_de(exp: dict, lectura: dict) -> dict | None:
+    """La empresa socia de la que trata el documento, si no es de la empresa que declara."""
+    e, propia = lectura.get("empresa") or {}, exp["empresa"]
+    ruc, razon = plano_doc(e.get("ruc") or lectura.get("socia", {}).get("num_doc")), _razon_base(e.get("razon_social", ""))
+    if (ruc and ruc == propia["ruc"]) or (razon and razon == _razon_base(propia["razon_social"])):
+        return None
+    return next((s for s in exp["socios"] if s["es_empresa"] and ((ruc and plano_doc(s["num_doc"]) == ruc) or (razon and _razon_base(s["nombres"]) == razon))), None)
+
+
+def _fusionar_socia(exp: dict, socia: dict, lectura: dict, doc: str) -> list[str]:
+    """Un documento de la empresa socia (su contrato social, su Ficha RUC): completa sus datos y sus dueños. No toca a la empresa que declara."""
+    via, nombre, tomado = lectura.get("via", "texto"), nombre_corto(exp, socia), []
+    e = lectura.get("empresa") or {}
+    datos = {"nombres": e.get("razon_social", ""), "num_doc": e.get("ruc", ""), **lectura.get("socia", {})}
+    if datos["num_doc"]:
+        datos["tipo_doc"] = "06" if e.get("ruc") else "08"
+    for campo, valor in datos.items():
+        if campo != "nombres" or not socia["nombres"]:
+            poner(exp, socia["id"], campo, valor, doc, via)
+    if any(datos.values()):
+        tomado.append(f"datos de {nombre}, empresa socia")
+    duenos = lectura.get("socios") or []
+    acciones = [d.get("acciones") or 0 for d in duenos]
+    partes = porcentajes(acciones) if duenos and all(acciones) else [d.get("porcentaje") for d in duenos]
+    for d, parte in zip(duenos, partes):
+        anotar_nombre(exp, d.get("num_doc", ""), d.get("nombres", ""), doc)
+        s = buscar_socio(exp, d.get("num_doc", ""), d.get("nombres", ""))
+        s = agregar_dueno(exp, socia["id"], bool(d.get("es_empresa")), s["id"] if s else "")
+        poner(exp, f"{socia['id']}>{s['id']}", "porcentaje", parte, doc, via)
+        suyo = _para_no_residente(s, d)
+        for campo in CAMPOS_PERSONA + ["estado_civil", "conyuge", "doc_conyuge"]:
+            if campo != "es_residente":
+                poner(exp, "rep" if s["es_rep"] and campo in CAMPOS_PERSONA else s["id"], campo, suyo.get(campo), doc, d.get("_via", {}).get(campo, via))
+    if duenos:
+        tomado.append(f"{len(duenos)} dueño{'s' if len(duenos) != 1 else ''} de {nombre}")
+        reacomodar(exp)
+    return tomado
+
+
+def cadena(exp: dict) -> list[dict]:
+    """Quién es dueño de quién, nivel por nivel. «parte» es su % en la empresa del nivel anterior; «total», su % en la empresa que declara."""
+    pct = porcentaje_por_socio(exp)
+    nivel = [{"socio": s["id"], "nivel": 1, "previo": None, "raiz": s["id"], "parte": pct.get(s["id"]), "total": pct.get(s["id"]) or 0.0,
+              "camino": (s["id"],)} for s in accionistas(exp)]
+    salida = []
+    while nivel:
+        salida += nivel
+        siguiente = []
+        for t in nivel:
+            for d in (socio_por_id(exp, t["socio"])["duenos"] if socio_por_id(exp, t["socio"])["es_empresa"] else []):
+                if d["socio"] not in t["camino"] and socio_por_id(exp, d["socio"]):
+                    siguiente.append({"socio": d["socio"], "nivel": t["nivel"] + 1, "previo": t, "raiz": t["raiz"], "parte": d["porcentaje"],
+                                      "total": t["total"] * (d["porcentaje"] or 0) / 100, "camino": (*t["camino"], d["socio"])})
+        nivel = siguiente
+    return salida
+
+
+def por_cadena(exp: dict) -> dict[str, float]:
+    """% que cada uno tiene a través de otras empresas: se multiplica en cada nivel y se suman los caminos."""
+    suma: dict[str, float] = {}
+    for t in cadena(exp):
+        if t["nivel"] > 1:
+            suma[t["socio"]] = suma.get(t["socio"], 0.0) + t["total"]
+    return {k: round(v, 3) for k, v in suma.items()}
+
+
+def porcentaje_total(exp: dict) -> dict[str, float]:
+    """Directo más lo que tiene por otras empresas."""
+    directo, indirecto = porcentaje_por_socio(exp), por_cadena(exp)
+    return {s["id"]: round((directo.get(s["id"]) or 0.0) + indirecto.get(s["id"], 0.0), 3) for s in exp["socios"]}
+
+
+def sin_resolver(exp: dict) -> dict[str, float]:
+    """Empresas con 10% o más donde todavía puede haber alguien con 10% que no figura: id → qué % de sus dueños falta."""
+    total, faltan = porcentaje_total(exp), {}
+    for s in exp["socios"]:
+        if s["es_empresa"] and total[s["id"]] >= MINIMO:
+            falta = round(100 - sum(d["porcentaje"] or 0 for d in s["duenos"]), 3)
+            if round(total[s["id"]] * falta / 100, 3) >= MINIMO or any(not d["porcentaje"] for d in s["duenos"]):
+                faltan[s["id"]] = falta
+    return faltan
+
+
+def tramos_a_declarar(exp: dict) -> list[dict]:
+    """Los tramos que van en el Excel de la cadena: del primer nivel, quien llega a 10% o lleva a un beneficiario; debajo, todos."""
+    califica = {a["socio"]["id"] for a in analizar(exp) if a["califica"]}
+    todos = cadena(exp)
+    llevan = {t["raiz"] for t in todos if t["nivel"] > 1 and t["socio"] in califica}
+    raices = {t["socio"] for t in todos if t["nivel"] == 1 and (t["total"] >= MINIMO or t["socio"] in califica | llevan)}
+    return [t for t in todos if t["raiz"] in raices]
+
+
+def empresas_intermediarias(exp: dict) -> list[dict]:
+    """Las que hay que identificar en la cadena: con 10% o más, o por las que se llega a un beneficiario final."""
+    califica, total = {a["socio"]["id"] for a in analizar(exp) if a["califica"]}, porcentaje_total(exp)
+    paso = {i for t in cadena(exp) if t["nivel"] > 1 and t["socio"] in califica for i in t["camino"][:-1]}
+    return [s for s in exp["socios"] if s["es_empresa"] and (s["id"] in paso or total[s["id"]] >= MINIMO)]
+
+
+def pais_origen(s: dict) -> str:
+    """Donde se constituyó. Si no se escribe otro, es el mismo donde reside."""
+    return s["pais_origen"] or ("PE" if s["es_residente"] else s["pais_residencia"])
+
+
+def lleva_cadena(exp: dict) -> bool:
+    """¿Hay que adjuntar el Excel de la cadena de titularidad?"""
+    return any(a["califica"] and a["cadena"] for a in analizar(exp))
+
+
+def valores_por_cadena(exp: dict, sid: str) -> dict:
+    """Los valores de la empresa que declara que le corresponden a través de otras empresas.
+
+    SUNAT no explica cómo llenar estas columnas. Criterio de la app: la parte proporcional de las acciones de la empresa socia, y de ella
+    también el valor nominal, el tipo, la fecha cierta y la custodia. Si llega por varias, los datos son de la que más le aporta.
+    """
+    aportes: dict[str, float] = {}
+    for t in cadena(exp):
+        if t["nivel"] > 1 and t["socio"] == sid:
+            aportes[t["raiz"]] = aportes.get(t["raiz"], 0.0) + t["total"]
+    if not aportes:
+        return {}
+    pct = porcentaje_por_socio(exp)
+    acciones = [(socio_por_id(exp, raiz)["acciones"] or 0) * parte / pct[raiz] for raiz, parte in aportes.items() if pct.get(raiz)]
+    principal = socio_por_id(exp, max(aportes, key=aportes.get))
+    return {**{c: principal[c] for c in ("tipo_valor", "valor_nominal", "tipo_acciones", "fecha_cierta", "custodia")}, "acciones": round(sum(acciones), 3)}
+
+
 # ── Porcentajes y quién califica ──────────────────────────────────────────────
 def porcentaje_por_socio(exp: dict) -> dict[str, float | None]:
     """Si todos tienen acciones, el porcentaje se calcula. Si no, vale el escrito o leído."""
@@ -669,7 +896,7 @@ def nombre_parentesco(codigo: str) -> str:
 
 def marcar_pariente(exp: dict, sid: str, tid: str, relacion: str) -> None:
     """tid es (padre, madre, hijo…) de sid. Lo anota en las dos fichas; relacion vacía lo quita de las dos."""
-    pct = porcentaje_por_socio(exp)
+    pct = porcentaje_total(exp)
     for uno, otro, codigo in ((sid, tid, relacion), (tid, sid, AL_REVES.get(relacion, ""))):
         s = socio_por_id(exp, uno)
         s["parientes"] = [p for p in s["parientes"] if p["socio"] != otro]
@@ -678,34 +905,46 @@ def marcar_pariente(exp: dict, sid: str, tid: str, relacion: str) -> None:
 
 
 def analizar(exp: dict) -> list[dict]:
-    """Por socio: porcentaje directo, el de sus parientes, si es beneficiario final y por qué."""
-    pct = porcentaje_por_socio(exp)
-    salida = []
+    """Por socio: porcentaje directo, el que tiene por otras empresas, el de sus parientes, si es beneficiario final y por qué."""
+    pct, indirecto, total = porcentaje_por_socio(exp), por_cadena(exp), porcentaje_total(exp)
+    faltan, salida = sin_resolver(exp), []
     for s in exp["socios"]:
-        directo = pct.get(s["id"]) or 0.0
-        familia = sum(pct.get(p["socio"]) or 0.0 for p in s["parientes"] if socio_por_id(exp, p["socio"]))
+        directo, cad, propio = pct.get(s["id"]) or 0.0, indirecto.get(s["id"], 0.0), total[s["id"]]
+        familia = sum(total.get(p["socio"], 0.0) for p in s["parientes"] if socio_por_id(exp, p["socio"]))
+        tiene = _como_lo_tiene(exp, s["id"], directo, cad)
         if s["es_empresa"]:
-            califica, motivo = False, "Es una empresa: se declara a las personas que están detrás."
-        elif s["sin_acciones"]:
+            califica = False
+            motivo = ("Es una empresa: faltan sus dueños." if s["id"] in faltan else "Es una empresa: se declara a sus dueños que llegan a 10%." if propio >= MINIMO
+                      else "Falta su porcentaje." if not propio else "Es una empresa con menos de 10%: no hace falta ver a sus dueños.")
+        elif s["sin_acciones"] and not cad:
             califica = familia >= MINIMO
             motivo = f"No tiene acciones. Se declara por las de su pareja ({fmt(familia)}%)." if califica else "No tiene acciones y su pareja no llega a 10%."
-        elif directo >= MINIMO:
-            califica, motivo = True, f"Tiene {fmt(directo)}% directo."
-        elif directo > 0 and round(directo + familia, 3) >= MINIMO:
-            califica, motivo = True, f"Tiene {fmt(directo)}% directo y suma {fmt(familia)}% de sus parientes."
-        elif directo > 0:
-            califica, motivo = False, f"Tiene {fmt(directo)}%, menos de 10%."
+        elif propio >= MINIMO:
+            califica, motivo = True, f"Tiene {tiene}."
+        elif propio > 0 and round(propio + familia, 3) >= MINIMO:
+            califica, motivo = True, f"Tiene {tiene} y suma {fmt(familia)}% de sus parientes."
+        elif propio > 0:
+            califica, motivo = False, f"Tiene {fmt(propio)}%, menos de 10%."
         else:
-            califica, motivo = False, "Falta su porcentaje."
-        salida.append({"socio": s, "directo": directo, "familia": round(familia, 3), "califica": califica, "motivo": motivo})
+            califica, motivo = False, "Falta su porcentaje en la empresa socia." if s["detras"] else "Falta su porcentaje."
+        salida.append({"socio": s, "directo": directo, "cadena": cad, "total": propio, "familia": round(familia, 3), "califica": califica, "motivo": motivo})
     return salida
+
+
+def _como_lo_tiene(exp: dict, sid: str, directo: float, cad: float) -> str:
+    """«40% directo», «49.5% a través de Alfa Sur Srl» o las dos cosas."""
+    if not cad:
+        return f"{fmt(directo)}% directo"
+    raices = list(dict.fromkeys(t["raiz"] for t in cadena(exp) if t["nivel"] > 1 and t["socio"] == sid))
+    por = f"{fmt(cad)}% a través de {' y '.join(nombre_corto(exp, socio_por_id(exp, r)) for r in raices)}"
+    return f"{fmt(directo)}% directo y {por}: {fmt(directo + cad)}% en total" if directo else por
 
 
 def es_simplificado(exp: dict) -> bool:
     """Un solo beneficiario, residente y con 10% o más directo: se declara en la web, sin Excel."""
     bf = [a for a in analizar(exp) if a["califica"]]
-    return (len(bf) == 1 and bf[0]["directo"] >= MINIMO and not any(p["fila"] for p in bf[0]["socio"]["parientes"])
-            and bool(datos_socio(exp, bf[0]["socio"])["es_residente"]) and not any(s["es_empresa"] for s in exp["socios"])
+    return (len(bf) == 1 and bf[0]["directo"] >= MINIMO and not bf[0]["cadena"] and not any(p["fila"] for p in bf[0]["socio"]["parientes"])
+            and bool(datos_socio(exp, bf[0]["socio"])["es_residente"]) and not sin_resolver(exp)
             and bool(exp["representante"]["es_residente"]))  # la web no deja cambiar el país de residencia
 
 
@@ -717,15 +956,19 @@ def forma_de_presentar(exp: dict) -> dict:
         return {"simple": None, "titulo": "Falta saber quiénes son los socios",
                 "motivo": "Con los socios y sus porcentajes, aquí se dice si va el formulario simplificado o el Excel."}
     bf = [a for a in analisis if a["califica"]]
-    nombre = lambda a: f"{nombre_corto(exp, a['socio'])} ({fmt(a['directo'])}%)"
+    nombre = lambda a: f"{nombre_corto(exp, a['socio'])} ({fmt(a['total'])}%)"
     if es_simplificado(exp):
-        otros = [nombre(a) for a in analisis if not a["califica"]]
+        otros = [nombre(a) for a in analisis if not a["califica"] and not a["socio"]["detras"]]
         motivo = f"Hay un solo beneficiario final: {nombre(bf[0])}. Tiene 10% o más a su nombre y reside en Perú."
         if otros:
             motivo += f" No llega{'n' if len(otros) > 1 else ''} a 10%: {', '.join(otros)}."
         return {"simple": True, "titulo": "Formulario simplificado", "motivo": motivo + " Se llena en la web de SUNAT, sin Excel."}
-    if any(s["es_empresa"] for s in exp["socios"]):
-        motivo = "Uno de los socios es una empresa: se declara a las personas que están detrás. La app todavía no arma ese Excel."
+    if faltan := sin_resolver(exp):
+        nombres = " y ".join(nombre_corto(exp, socio_por_id(exp, i)) for i in faltan)
+        motivo = (f"Una empresa es dueña de parte de esta: se declara a las personas que están detrás. Faltan los dueños de {nombres}. "
+                  "Con ellos, la app llena también el Excel de la cadena de titularidad.")
+    elif lleva_cadena(exp):
+        motivo = "Una empresa es dueña de parte de esta: se declara a las personas que están detrás. Se adjunta además el Excel de la cadena de titularidad, que la app llena."
     elif len(bf) > 1:
         motivo = f"Hay {len(bf)} beneficiarios finales y el formulario simplificado admite uno solo."
     elif not bf:
@@ -767,7 +1010,7 @@ def plano_doc(numero: str) -> str:
 
 def filas(exp: dict) -> list[dict]:
     """Una fila por representante y por cada propiedad de cada beneficiario final."""
-    pct = porcentaje_por_socio(exp)
+    pct, indirecto = porcentaje_por_socio(exp), por_cadena(exp)
     salida = [_fila_persona(exp["representante"], "01")]
     for a in analizar(exp):
         if not a["califica"]:
@@ -779,14 +1022,17 @@ def filas(exp: dict) -> list[dict]:
         if s["estado_civil"] in ("02", "05"):
             base["P"], base["Q"] = plano_doc(s["doc_conyuge"]), s["regimen"]
 
-        if not s["sin_acciones"]:
+        if a["directo"]:
             salida.append({**base, "R": "01", **_valores(s, a["directo"], s["fecha_formato"])})
+        if a["cadena"]:
+            salida.append({**base, "R": "03", **_valores(valores_por_cadena(exp, s["id"]), a["cadena"], s["fecha_formato"])})
         for p in s["parientes"]:
             titular = socio_por_id(exp, p["socio"])
             if titular and p["fila"] and p["relacion"] not in FUERA_DE_LISTA:
-                t = datos_socio(exp, titular)
+                t, suyo = datos_socio(exp, titular), pct.get(titular["id"])
+                de, cuanto = (titular, suyo) if suyo or titular["id"] not in indirecto else (valores_por_cadena(exp, titular["id"]), indirecto[titular["id"]])
                 salida.append({**base, "R": "02", "S": p["relacion"], "T": t["tipo_doc"], "U": plano_doc(t["num_doc"]),
-                               **_valores(titular, pct.get(titular["id"]) or 0, s["fecha_formato"])})
+                               **_valores(de, cuanto or 0, s["fecha_formato"])})
     return salida
 
 
@@ -796,7 +1042,7 @@ def foto(exp: dict) -> dict:
     rep = exp["representante"]
     return {"representante": {"num_doc": rep["num_doc"], "nombres": rep["nombres"]},
             "socios": [{"num_doc": datos_socio(exp, a["socio"])["num_doc"], "nombres": datos_socio(exp, a["socio"])["nombres"],
-                        "porcentaje": a["directo"], "domicilio": datos_socio(exp, a["socio"])["domicilio"],
+                        "porcentaje": a["total"], "domicilio": datos_socio(exp, a["socio"])["domicilio"],
                         "estado_civil": a["socio"]["estado_civil"]} for a in analizar(exp) if a["califica"]]}
 
 

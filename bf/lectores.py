@@ -549,6 +549,7 @@ def leer_excel_3800(datos: bytes) -> dict:
     lectura["empresa"] = {"ruc": ruc, "razon_social": g.get("F18", ""), "celular": g.get("F20", ""),
                           "correo": g.get("F21", ""), "tipo": tipo_empresa(g.get("F18", ""))}
     lectura["empresa"] = {k: v for k, v in lectura["empresa"].items() if v}
+    por_cadena: list[dict] = []
     for r in range(8, 301):
         f = defaultdict(str, {m[1]: v for k, v in b.items() if (m := re.fullmatch(rf"([A-Z]+){r}", k))})
         if not f["C"]:
@@ -563,6 +564,9 @@ def leer_excel_3800(datos: bytes) -> dict:
             p.update({k: v for k, v in {"estado_civil": f["O"], "doc_conyuge": f["P"], "regimen": f["Q"],
                                         "fecha_formato": _fecha_excel(f["AF"])}.items() if v})
             lectura.setdefault("parentescos", []).append({"num_doc": f["F"], "relacion": f["S"], "num_doc_titular": f["U"], "persona": p})
+        elif f["C"] == "02" and f["R"] == "03":  # a través de otra empresa; de cuál, lo dice el otro Excel
+            p.update({k: v for k, v in {"estado_civil": f["O"], "doc_conyuge": f["P"], "regimen": f["Q"], "fecha_formato": _fecha_excel(f["AF"])}.items() if v})
+            por_cadena.append({**p, "porcentaje": _monto(f["AA"]) or 0.0})
         elif f["C"] == "02" and f["R"] in ("", "01"):
             p.update({k: v for k, v in {
                 "estado_civil": f["O"], "doc_conyuge": f["P"], "regimen": f["Q"], "tipo_valor": f["Y"],
@@ -574,10 +578,17 @@ def leer_excel_3800(datos: bytes) -> dict:
             lectura["avisos"].append(f"La fila {r - 7} usa un rol o un tipo de propiedad que esta versión no arma. Revísala a mano.")
     rep, directos = lectura.get("representante", {}), {x["num_doc"] for x in lectura["socios"]}
     indirectos = {x["num_doc"]: x["persona"] for x in lectura.get("parentescos", []) if x["num_doc"] not in directos}
+    declarados = {x["num_doc"]: {k: x.get(k, "") for k in ("num_doc", "nombres", "porcentaje", "domicilio", "estado_civil")}
+                  for x in [*lectura["socios"], *indirectos.values()]}
+    for x in por_cadena:  # se compara el total de cada persona: lo directo más lo que tiene por otras empresas
+        previo = declarados.setdefault(x["num_doc"], {k: x.get(k, "") for k in ("num_doc", "nombres", "domicilio", "estado_civil")} | {"porcentaje": 0.0})
+        previo["porcentaje"] = round((previo["porcentaje"] or 0.0) + x["porcentaje"], 3)
+    if por_cadena:
+        lectura["personas"] = [{k: v for k, v in x.items() if k != "porcentaje"} for x in por_cadena if x["num_doc"] not in directos]
+        lectura["avisos"].append("Hay beneficiarios a través de otra empresa. El Excel no dice de cuál: agrega la empresa socia y a sus dueños en «Revisión».")
     lectura["declarado"] = {
         "periodo": periodo, "representante": {"num_doc": rep.get("num_doc", ""), "nombres": rep.get("nombres", "")},
-        "socios": [{k: x.get(k, "") for k in ("num_doc", "nombres", "porcentaje", "domicilio", "estado_civil")}
-                   for x in [*lectura["socios"], *indirectos.values()]]}
+        "socios": list(declarados.values())}
     return lectura
 
 

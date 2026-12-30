@@ -4,8 +4,9 @@ from __future__ import annotations
 import streamlit as st
 
 from .. import sesion, ui
-from ..modelo import (ETIQUETAS, FUERA_DE_LISTA, TIPOS_EMPRESA, accionistas, agregar_socio, analizar, declarar_pareja, escribir_a_mano, fmt, forma_de_presentar,
-                      marcar_pariente, nombre_corto, nombre_de, nombre_parentesco, nombre_valores, objeto_de, pareja_declarada, pareja_es_socia, resolver, socio_por_id)
+from ..modelo import (ETIQUETAS, FUERA_DE_LISTA, MINIMO, TIPOS_EMPRESA, accionistas, agregar_dueno, agregar_socio, analizar, cadena, declarar_pareja, escribir_a_mano, fmt,
+                      forma_de_presentar, lleva_cadena, marcar_pariente, nombre_corto, nombre_de, nombre_parentesco, nombre_valores, objeto_de, pareja_declarada,
+                      pareja_es_socia, pueden_ser_duenos, quitar_dueno, quitar_socio, resolver, sin_resolver, socio_por_id, valores_por_cadena)
 from ..parametros import CATALOGOS, enlace
 from ..reglas import a_fecha, corta
 from ..validaciones import clave_hallazgo, en_palabras, pendientes, revisar
@@ -201,14 +202,19 @@ def _socios(exp: dict) -> None:
         filas = "| Socio | Acciones | % | ¿Se declara? |\n|---|--:|--:|---|\n"
         for a in analisis:
             respuesta = ":green[Sí]" if a["califica"] else ":gray[No]"
-            filas += f"| {ui.md(nombre_corto(exp, a['socio']))} | {ui.con_miles(a['socio']['acciones'])} | {fmt(a['directo'])} | {respuesta}. {a['motivo']} |\n"
+            sangria = "↳ " if a["socio"]["detras"] else ""
+            filas += (f"| {sangria}{ui.md(nombre_corto(exp, a['socio']))} | {ui.con_miles(a['socio']['acciones'])} | {fmt(a['total'])} | "
+                      f"{respuesta}. {ui.md(a['motivo'])} |\n")
         st.markdown(filas)
         if all((s["acciones"] or 0) > 0 for s in accionistas(exp)):
             st.caption("El porcentaje se calcula con las acciones, hasta 3 decimales.")
         ui.presentacion(forma_de_presentar(exp))
+        if lleva_cadena(exp):
+            _calculo(exp)
     for a in analisis:
         s = a["socio"]
-        with st.expander(f"{ui.md(nombre_corto(exp, s))} · {fmt(a['directo']) or '0'}%", expanded=len(analisis) <= 2):
+        detalle = f"↳ {ui.md(nombre_corto(exp, s))}, por {ui.md(_de_quien(exp, s))}" if s["detras"] else ui.md(nombre_corto(exp, s))
+        with _ficha(f"ficha.{exp['id']}.{s['id']}", f"{detalle} · {fmt(a['total']) or '0'}%", len(analisis) <= 2):
             _socio(exp, s, a)
     a, b = st.columns(2)
     if a.button("Agregar socio", icon=":material/person_add:", width="stretch"):
@@ -223,26 +229,133 @@ def _socios(exp: dict) -> None:
         st.rerun()
 
 
+def _ficha(k: str, titulo: str, abierta: bool):
+    """Ficha desplegable que sigue como estaba cuando cambia su título. Sola, Streamlit la cerraría al escribir el porcentaje."""
+    fichas = st.session_state.setdefault("fichas", {})
+    previa = fichas.get(k)
+    if previa:
+        abierta = previa["inicial"] if previa["titulo"] == titulo else previa["abierta"]
+    ficha = st.expander(titulo, expanded=abierta, key=k, on_change="rerun")
+    fichas[k] = {"titulo": titulo, "inicial": abierta, "abierta": bool(ficha.open)}
+    return ficha
+
+
+def _de_quien(exp: dict, s: dict) -> str:
+    return " y ".join(nombre_corto(exp, e) for e in exp["socios"] if any(d["socio"] == s["id"] for d in e["duenos"]))
+
+
+def _calculo(exp: dict) -> None:
+    """Cómo sale el % de quienes están detrás de una empresa socia."""
+    with st.expander("Cómo se calcula el porcentaje de quienes están detrás"):
+        filas = "| Dueño | De la empresa | Cálculo | % en esta empresa |\n|---|---|--:|--:|\n"
+        for t in cadena(exp):
+            if t["nivel"] > 1:
+                dueno, empresa = (ui.md(nombre_corto(exp, socio_por_id(exp, x["socio"]))) for x in (t, t["previo"]))
+                filas += f"| {dueno} | {empresa} | {fmt(t['previo']['total'])}% × {fmt(t['parte']) or '¿?'}% | {fmt(t['total'])} |\n"
+        st.markdown(filas)
+        st.caption("Se multiplica en cada nivel. Si alguien llega por varios caminos, o además tiene acciones a su nombre, se suma. Con 10% o más se declara.")
+
+
+def _empresa_socia(exp: dict, s: dict) -> None:
+    """Datos de una empresa que está en medio. Van en el Excel de la cadena de titularidad."""
+    sid = s["id"]
+    x, y = st.columns([1.2, 2.4])
+    with x:
+        ui.texto(sid, "num_doc", "RUC" if s["es_residente"] else "Número tributario de su país", maximo=30)
+    with y:
+        ui.texto(sid, "nombres", "Razón social", maximo=150)
+    ui.texto(sid, "domicilio", "Dirección", "Calle, número, distrito o localidad, provincia y código postal.", maximo=150)
+    x, y, z = st.columns(3, vertical_alignment="bottom")
+    with x:
+        ui.si_no(sid, "es_residente", "Es empresa peruana")
+    if not s["es_residente"]:
+        with y:
+            ui.lista(sid, "pais_residencia", "paises")
+        with z:
+            ui.lista(sid, "pais_origen", "paises", ayuda="Donde se constituyó. Déjalo vacío si es el mismo de residencia.")
+
+
+def _duenos(exp: dict, s: dict, a: dict) -> None:
+    """Quiénes son los dueños de la empresa socia y con qué porcentaje."""
+    sid, nombre = s["id"], nombre_corto(exp, s)
+    st.markdown(f"**Dueños de {ui.md(nombre)}**")
+    if 0 < a["total"] < MINIMO:
+        st.caption("Tiene menos de 10% de esta empresa: no hace falta poner a sus dueños, salvo que alguno también sea socio aquí.")
+    elif not s["duenos"]:
+        st.caption("SUNAT pide llegar a las personas. Agrega a cada dueño con su porcentaje; si uno es otra empresa, después agrega a los dueños de esa.")
+    for d in list(s["duenos"]):
+        dueno = socio_por_id(exp, d["socio"])
+        x, y, z = st.columns([2.4, 1, .9], vertical_alignment="bottom")
+        with x:
+            if dueno["es_rep"]:
+                st.text_input("Representante legal", value=nombre_corto(exp, dueno), disabled=True, key=ui.clave(f"{sid}>{dueno['id']}", "rep"))
+            else:
+                ui.texto(dueno["id"], "nombres", "Razón social" if dueno["es_empresa"] else "Nombres y apellidos", maximo=150, sitio=sid)
+        with y:
+            ui.numero(f"{sid}>{dueno['id']}", "porcentaje", "% que tiene", f"Su parte de {nombre}, no de esta empresa.")
+        with z, st.popover("Quitar", icon=":material/delete:"):
+            st.write(ui.md(f"¿Quitar a {nombre_corto(exp, dueno)} de los dueños de {nombre}?"))
+            if st.button("Sí, quitar", key=f"qd.{exp['id']}.{sid}.{dueno['id']}", type="primary"):
+                quitar_dueno(exp, sid, dueno["id"])
+                _hecho(f"Quitó a un dueño de {nombre}")
+    suma = sum(d["porcentaje"] or 0 for d in s["duenos"])
+    if s["duenos"]:
+        st.caption(f"Suman {fmt(suma)}%." + (" Falta completar a los demás dueños." if sid in sin_resolver(exp) else "") + " Los demás datos de cada uno van en su ficha, más abajo.")
+    conocidos = pueden_ser_duenos(exp, sid)
+    x, y = st.columns(2)
+    if x.button("Agregar persona", key=f"dp.{exp['id']}.{sid}", icon=":material/person_add:", width="stretch"):
+        agregar_dueno(exp, sid)
+        _hecho(f"Agregó un dueño de {nombre}")
+    if y.button("Agregar otra empresa", key=f"de.{exp['id']}.{sid}", icon=":material/domain:", width="stretch"):
+        agregar_dueno(exp, sid, es_empresa=True)
+        _hecho(f"Agregó una empresa dueña de {nombre}")
+    if conocidos:
+        with st.popover("Alguien que ya está en este expediente", icon=":material/group:"):
+            opciones = {c["id"]: nombre_corto(exp, c) for c in conocidos}
+            elegido = st.selectbox("¿Quién también es dueño?", list(opciones), format_func=opciones.get, index=None, placeholder="Elegir",
+                                   key=f"dc.{exp['id']}.{st.session_state.vuelta}.{sid}")
+            if st.button("Agregar", key=f"dca.{exp['id']}.{sid}", disabled=not elegido):
+                agregar_dueno(exp, sid, sid=elegido)
+                _hecho(f"Agregó un dueño de {nombre}")
+
+
+def _hecho(accion: str) -> None:
+    sesion.cambio(accion)
+    sesion.refrescar()
+    st.rerun()
+
+
+def _detras(exp: dict, s: dict, a: dict) -> None:
+    """Persona que solo participa a través de una empresa socia: no tiene acciones a su nombre."""
+    x, y = st.columns(2)
+    with x:
+        ui.lista(s["id"], "relacion", "relacion", ayuda="Qué es en la empresa que declara. Si no tiene cargo ahí, «Tercero No Vinculado» u «Otros».")
+    with y:
+        ui.fecha(s["id"], "fecha_formato", ayuda="Cuándo entregó a la empresa su formato firmado. " + ui.EXPLICA["formato"])
+    if a["califica"] and a["cadena"]:
+        v = valores_por_cadena(exp, s["id"])
+        st.caption(f"En el Excel sale como «Indirecta Cadena de Titularidad», con {fmt(a['cadena'])}% y {ui.con_miles(v['acciones']) or '0'} "
+                   f"{nombre_valores(v['tipo_valor']).lower()}: la parte que le toca de las que tiene la empresa socia. SUNAT no explica cómo llenar esa columna; "
+                   "es el criterio de la app y se puede cambiar en el Excel antes de generar los archivos.")
+    _parientes(exp, s, a)
+
+
 def _socio(exp: dict, s: dict, a: dict) -> None:
     sid = s["id"]
     if s["es_empresa"]:
-        x, y = st.columns([1.2, 2.4])
-        with x:
-            ui.texto(sid, "num_doc", "RUC" if s["es_residente"] else "Número tributario de su país", maximo=30)
-        with y:
-            ui.texto(sid, "nombres", "Razón social", maximo=150)
-        x, y = st.columns([1.2, 2.4], vertical_alignment="bottom")
-        with x:
-            ui.si_no(sid, "es_residente", "Es empresa peruana")
-        with y:
-            if not s["es_residente"]:
-                ui.lista(sid, "pais_residencia", "paises", "País")
+        _empresa_socia(exp, s)
     elif s["es_rep"]:
         st.caption("Es el representante legal: sus datos personales están arriba.")
     else:
         _persona(sid, con_relacion=False)
     if not s["es_empresa"]:
         _familia(exp, s, a)
+    if s["detras"]:
+        if s["es_empresa"]:
+            _duenos(exp, s, a)
+        else:
+            _detras(exp, s, a)
+        return
     if s["sin_acciones"]:
         _solo_pareja(exp, s)
         return
@@ -261,7 +374,15 @@ def _socio(exp: dict, s: dict, a: dict) -> None:
         else:
             ui.numero(sid, "porcentaje", ayuda="Úsalo solo si no sabes el número de acciones.")
     if s["es_empresa"]:
-        _quitar(exp, s)
+        x, y, z = st.columns(3)
+        with x:
+            ui.fecha(sid, "fecha_cierta", ayuda="Desde cuándo es dueña de esas acciones. " + ui.EXPLICA["fecha_cierta"])
+        with y:
+            ui.texto(sid, "tipo_acciones", ayuda=ui.EXPLICA["tipo_acciones"], maximo=30)
+        with z:
+            ui.lista(sid, "custodia", "paises", ayuda=ui.EXPLICA["custodia"])
+        _duenos(exp, s, a)
+        _quitar(exp, s, "Quitar esta empresa")
         return
     x, y, z = st.columns(3)
     with x:
@@ -372,13 +493,12 @@ def _parientes(exp: dict, s: dict, a: dict) -> None:
                    "pero no explica este caso.")
 
 
-def _quitar(exp: dict, s: dict) -> None:
-    with st.popover("Quitar", icon=":material/delete:"):
+def _quitar(exp: dict, s: dict, rotulo: str = "Quitar") -> None:
+    with st.popover(rotulo, icon=":material/delete:"):
         st.write(ui.md(f"¿Quitar a {nombre_corto(exp, s)} de los socios?"))
         if st.button("Sí, quitar", key=f"quitar.{exp['id']}.{s['id']}", type="primary"):
             nombre = nombre_corto(exp, s)
-            exp["socios"] = [x for x in exp["socios"] if x["id"] != s["id"]]
-            exp["conflictos"] = [c for c in exp["conflictos"] if c["donde"] != s["id"]]
+            quitar_socio(exp, s["id"])
             sesion.cambio(f"Quitó a {nombre}")
             sesion.refrescar()
             st.rerun()

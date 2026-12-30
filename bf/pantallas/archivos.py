@@ -12,6 +12,7 @@ from ..reglas import corta, que_me_toca
 from ..validaciones import alertas_sin_revisar, bloqueos, clave_hallazgo, en_palabras, presentada
 
 MIME_ZIP, MIME_XLSM = "application/zip", "application/vnd.ms-excel.sheet.macroEnabled.12"
+MIME_XLSX = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
 
 
 def mostrar() -> None:
@@ -46,7 +47,8 @@ def _formatos(exp: dict) -> None:
         st.write("Cuando haya socios con su porcentaje, aquí salen los formatos para que los firmen.")
         return
     fecha = "No se sube a SUNAT." if es_simplificado(exp) else "Esa fecha va en la declaración."
-    st.write(f"Cada beneficiario firma el suyo ante notario y lo entrega a la empresa. {fecha} Lo que falte sale en blanco para llenarlo a mano.")
+    fuera = " o, si está fuera del Perú, en el consulado peruano," if any(not datos_socio(exp, s)["es_residente"] for s in declara) else ""
+    st.write(f"Cada beneficiario firma el suyo ante notario{fuera} y lo entrega a la empresa. {fecha} Lo que falte sale en blanco para llenarlo a mano.")
     salida = io.BytesIO()
     with zipfile.ZipFile(salida, "w", zipfile.ZIP_DEFLATED) as z:
         for s in declara:
@@ -127,7 +129,11 @@ def _generar(exp: dict, toca: dict, hoy) -> None:
     a.download_button("Descargar el paquete completo", listo["zip"], listo["nombre"], MIME_ZIP, type="primary", icon=":material/download:", width="stretch")
     b.download_button("Solo el Excel lleno", listo["excel"], "FV3800UtilitarioExcel.xlsm", MIME_XLSM, icon=":material/table_view:", width="stretch",
                       help="Para reemplazar el Excel en una carpeta del utilitario que ya tienes.")
-    st.caption("El Excel se volvió a abrir después de llenarlo y todas las celdas coinciden con los datos.")
+    if cadena := listo.get("cadena"):
+        st.download_button("Solo el Excel de la cadena de titularidad", cadena, listo["nombre_cadena"], MIME_XLSX, icon=":material/account_tree:",
+                           help="Ya viene en el paquete. No tiene macros: se adjunta tal como está.")
+    st.caption(f"{'Los dos Excel se volvieron' if cadena else 'El Excel se volvió'} a abrir después de llenar{'los' if cadena else 'lo'} "
+               "y todas las celdas coinciden con los datos.")
     with st.expander("Cómo generar los archivos CT y GE en Excel", expanded=True):
         st.markdown("\n".join(f"{i}. {ui.md(p)}" for i, p in enumerate(paquete.PASOS_EXCEL, 1)))
         st.caption("SUNAT cifra esos dos archivos con su propio programa, por eso este paso se hace en su Excel, en una PC con Windows.")

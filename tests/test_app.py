@@ -40,6 +40,12 @@ def test_sin_clave_configurada_no_abre(monkeypatch):
     assert "APP_PASSWORD" in at.error[0].value and not at.text_input
 
 
+def test_empresa_abierta_cuando_se_actualiza_la_app(app, exp):
+    for s in exp["socios"]:
+        s.pop("duenos"), s.pop("detras")
+    abrir(app, exp, "Revisión")
+
+
 def test_clave_equivocada_y_correcta(monkeypatch):
     monkeypatch.setenv("APP_PASSWORD", "secreta")
     monkeypatch.delenv("DATABASE_URL", raising=False)

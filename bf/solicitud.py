@@ -8,7 +8,7 @@ from __future__ import annotations
 from datetime import date
 
 from .carga import que_falta
-from .modelo import analizar, datos_socio, es_simplificado, mismas_palabras, nombre_corto, pareja_es_socia, porcentaje_por_socio
+from .modelo import MINIMO, analizar, datos_socio, es_simplificado, mismas_palabras, nombre_corto, pareja_es_socia, sin_resolver
 from .reglas import UIT, corta, estado_plazo, multa, que_me_toca
 
 PARTES = {
@@ -35,10 +35,10 @@ def _personas(exp: dict) -> list[tuple[str, dict, dict | None]]:
 
     A un socio con menos de 10% no se le pide nada.
     """
-    lista, porcentajes = [], porcentaje_por_socio(exp)
+    lista = []
     for a in analizar(exp):
         s = a["socio"]
-        if not s["es_empresa"] and (a["califica"] or (not porcentajes.get(s["id"]) and not s["sin_acciones"])):
+        if not s["es_empresa"] and (a["califica"] or not (a["total"] or s["sin_acciones"] or s["detras"])):
             lista.append((nombre_corto(exp, s) + (", gerente" if s["es_rep"] else ""), datos_socio(exp, s), s))
     rep = exp["representante"]
     if not any(s["es_rep"] for _, _, s in lista) and (rep["nombres"] or exp["socios"]):
@@ -55,13 +55,17 @@ def _de_las_personas(exp: dict, todo: bool) -> list[dict]:
             _punto("Estado civil de cada socio", "SUNAT lo pide de cada beneficiario final.")]}]
     simple, grupos = es_simplificado(exp), {}
     for nombre, p, s in _personas(exp):
-        puntos, documento = [], "Foto del DNI, por ambas caras" if p["tipo_doc"] in ("", "01") else "Foto de su documento de identidad, por ambas caras"
+        fuera = not p["es_residente"]
+        puntos, documento = [], "Documento de identidad o pasaporte, por ambas caras" if fuera else \
+            "Foto del DNI, por ambas caras" if p["tipo_doc"] in ("", "01") else "Foto de su documento de identidad, por ambas caras"
         if todo or not _tiene_dni(exp, p):
             puntos.append(_punto(documento, "para declarar sus datos tal como figuran en el documento." if s else "SUNAT pide identificar al representante legal."))
         if s and (todo or not s["estado_civil"]):
             puntos.append(_punto("Estado civil actual (soltero, casado, conviviente, divorciado o viudo)", "SUNAT lo pide de cada beneficiario final."))
         if s or not simple:  # el formulario simplificado pide del gerente solo su documento y su nombre
-            if todo or not p["domicilio"]:
+            if fuera:
+                puntos += _de_afuera(None if todo else p)
+            elif todo or not p["domicilio"]:
                 puntos.append(_punto("Domicilio actual, si es distinto al del DNI", "va en la declaración."))
             contacto = [t for t, c in (("teléfono", "telefono"), ("correo electrónico", "correo")) if todo or not p[c]]
             if contacto:
@@ -81,14 +85,14 @@ def _de_la_pareja(exp: dict, todo: bool) -> list[dict]:
                      "SUNAT lo pide. Si no firmaron nada distinto, es sociedad de gananciales.")
     fecha = "va en el formato que firma el socio."
     bloques, sin_saber = [], []
-    for nombre, _, s in _personas(exp):
+    for nombre, p, s in _personas(exp):
         if not s or s["estado_civil"] in ("01", "03", "04"):
             continue
         if not s["estado_civil"]:
             sin_saber.append(nombre)
         elif todo or not (s["regimen"] and s["doc_conyuge"] and s["conyuge"]):
             casado = s["estado_civil"] == "02"
-            puntos = [] if pareja_es_socia(exp, s) else [_punto(f"Foto del DNI de su {'cónyuge' if casado else 'conviviente'}, por ambas caras", dni)]
+            puntos = [] if pareja_es_socia(exp, s) else [_punto(f"{'Foto del DNI' if p['es_residente'] else 'Documento de identidad'} de su {'cónyuge' if casado else 'conviviente'}, por ambas caras", dni)]
             if casado and (todo or not s["regimen"]):
                 puntos.append(regimen)
             puntos.append(_punto("Fecha del matrimonio", fecha) if casado else
@@ -111,41 +115,53 @@ def _del_capital(exp: dict, todo: bool) -> list[dict]:
     return [{"titulo": "Capital y acciones" if tipo != "EIRL" else "Capital", "puntos": puntos}] if puntos else []
 
 
-def _de_las_empresas(exp: dict) -> list[dict]:
+def _de_las_empresas(exp: dict, todo: bool) -> list[dict]:
     """Detrás de una empresa socia con 10% o más hay que llegar a las personas. Con menos, no hace falta."""
-    porcentajes, salida = porcentaje_por_socio(exp), []
-    for s in exp["socios"]:
-        if not s["es_empresa"] or 0 < (porcentajes.get(s["id"]) or 0) < 10:
+    faltan, salida = sin_resolver(exp), []
+    for a in analizar(exp):
+        s = a["socio"]
+        if not s["es_empresa"] or 0 < a["total"] < MINIMO or (s["detras"] and not a["total"]):
             continue
-        nombre, fuera = s["nombres"].strip() or "la empresa socia", not s["es_residente"]
-        salida.append({"titulo": f"Documentos de {nombre}", "puntos": [
-            _punto("Contrato social o estatuto vigente, con sus modificaciones", "ahí figuran los dueños y su porcentaje."),
+        nombre, fuera, sin_duenos = s["nombres"].strip() or "la empresa socia", not s["es_residente"], todo or not s["duenos"] or s["id"] in faltan
+        puntos = [
+            _punto("Contrato social o estatuto vigente, con sus modificaciones", "ahí figuran los dueños y su porcentaje.") if sin_duenos else None,
             _punto("Certificado reciente que muestre sus dueños actuales, emitido por un notario o registro de su país" if fuera else "Ficha RUC y copia literal actualizadas",
-                   "para confirmar que esos datos siguen vigentes."),
+                   "para confirmar que esos datos siguen vigentes.") if sin_duenos else None,
             _punto("Constancia de su número de identificación tributaria" + (" (RUT)" if s["pais_residencia"] == "UY" else ""),
-                   "SUNAT pide el número tributario de su país.") if fuera else None,
-            _punto("Dirección completa" + (", con código postal" if fuera else ""), "SUNAT la pide de cada empresa que está en medio.")]})
-        salida[-1]["puntos"] = [p for p in salida[-1]["puntos"] if p]
+                   "SUNAT pide el número tributario de su país.") if fuera and (todo or sin_duenos or not s["num_doc"]) else None,
+            _punto("Dirección completa" + (", con código postal" if fuera else ""), "SUNAT la pide de cada empresa que está en medio.") if todo or not s["domicilio"] else None]
+        if puntos := [p for p in puntos if p]:
+            salida.append({"titulo": f"Documentos de {nombre}", "puntos": puntos})
+        if not sin_duenos:
+            continue
+        desde = max(10, int(MINIMO * 100 / a["total"])) if a["total"] else 10  # quien tiene menos de eso no llega a 10% de la empresa que declara
         salida.append({"titulo": f"Personas dueñas de {nombre}", "puntos": [
             _punto("Nombre y porcentaje de cada dueño", "SUNAT pide llegar hasta las personas que tienen 10% o más, aunque sea a través de otra empresa.",
                    "Si un dueño es otra empresa, necesitamos también los datos de sus dueños.")]})
-        salida.append({"titulo": f"De cada persona con 10% o más de {nombre}", "puntos": [
-            _punto("Documento de identidad o pasaporte, por ambas caras", "para declarar sus datos tal como figuran en el documento."),
-            _punto("Número de identificación tributaria del país donde reside", "SUNAT acepta ese número o el de su documento de identidad.") if fuera else None,
-            _punto("Nacionalidad, fecha de nacimiento y país de residencia", "van en la declaración."),
-            _punto("Domicilio actual" + (", con código postal" if fuera else ""), "va en la declaración."),
-            _punto("Teléfono y correo electrónico", "SUNAT los pide como dato de contacto."),
-            _punto("Estado civil y, si está casada o es conviviente, documento del cónyuge, régimen patrimonial y fecha del matrimonio",
-                   "SUNAT pide estos datos de cada beneficiario final.")]})
-        salida[-1]["puntos"] = [p for p in salida[-1]["puntos"] if p]
+        puntos = [_punto("Documento de identidad o pasaporte, por ambas caras", "para declarar sus datos tal como figuran en el documento."),
+                  *(_de_afuera(None) if fuera else [_punto("Domicilio actual", "va en la declaración.")]),
+                  _punto("Teléfono y correo electrónico", "SUNAT los pide como dato de contacto."),
+                  _punto("Estado civil y, si está casada o es conviviente, documento del cónyuge, régimen patrimonial y fecha del matrimonio",
+                         "SUNAT pide estos datos de cada beneficiario final.")]
+        salida.append({"titulo": f"De cada persona con {desde}% o más de {nombre}" if not s["duenos"] else f"De cada dueño de {nombre} que falta y tiene {desde}% o más",
+                       "puntos": puntos})
     return salida
+
+
+def _de_afuera(p: dict | None) -> list[dict]:
+    """Lo que se pide solo a quien no reside en Perú. Con p, deja fuera lo que ya se tiene."""
+    falta = lambda *campos: p is None or any(not p[c] for c in campos)
+    puntos = [_punto("Número de identificación tributaria del país donde reside", "SUNAT acepta ese número o el de su documento de identidad.") if falta("num_doc") else None,
+              _punto("Nacionalidad, fecha de nacimiento y país de residencia", "van en la declaración.") if falta("nacionalidad", "nacimiento", "pais_residencia") else None,
+              _punto("Domicilio actual, con código postal", "va en la declaración.") if falta("domicilio") else None]
+    return [x for x in puntos if x]
 
 
 def bloques(exp: dict, hoy: date, todo: bool = False) -> dict[str, list[dict]]:
     """Lo que hay que pedir, por parte. Con todo=True no mira lo que ya se tiene."""
     toca, e = que_me_toca(exp, hoy), exp["empresa"]
     r = {"personas": _de_las_personas(exp, todo), "pareja": _de_la_pareja(exp, todo), "capital": _del_capital(exp, todo)}
-    if empresas := _de_las_empresas(exp):
+    if empresas := _de_las_empresas(exp, todo):
         r["socio_empresa"] = empresas
     naturales = [s for s in exp["socios"] if not s["es_empresa"] and not s["sin_acciones"]]
     if len(naturales) > 1 and (todo or not any(s["parientes"] for s in naturales)):
@@ -210,7 +226,7 @@ def mensaje(exp: dict, hoy: date, partes: dict[str, list[dict]], autor: str = ""
     plazo = f"El plazo de SUNAT vence el {corta(vence)}. " if vence and vence >= hoy else ""
     lineas += [f"{plazo}Les agradeceremos enviarlo lo antes posible. Las fotos deben verse completas y legibles.", ""]
     if {"personas", "pareja", "socio_empresa"} & partes.keys():
-        donde = " o, si está fuera del Perú, en el consulado peruano" if any(s["es_empresa"] and not s["es_residente"] for s in exp["socios"]) else ""
+        donde = " o, si está fuera del Perú, en el consulado peruano" if any(not s["es_residente"] for s in exp["socios"]) else ""
         lineas += [f"Con estos datos prepararemos el formato que cada beneficiario final debe firmar ante notario{donde}. Se lo enviaremos después.", ""]
     lineas += ["Cualquier duda, me pueden escribir o llamar con total confianza.", "", "¡Muchas gracias!"]
     return {"asunto": f"Datos para la Declaración de Beneficiario Final - {empresa}", "texto": "\n".join(lineas + ([autor] if autor else []))}

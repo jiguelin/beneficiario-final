@@ -7,8 +7,9 @@ from __future__ import annotations
 import re
 from datetime import date
 
-from .modelo import (CAMPOS_PERSONA, ETIQUETAS, MINIMO, FUERA_DE_LISTA, TIPOS_EMPRESA, accionistas, analizar, cambios, datos_socio, es_simplificado, fmt, foto, nombre_corto, nombre_de, nombre_parentesco, nombre_valores,
-                     plano, plano_doc, porcentaje_por_socio)
+from .modelo import (CAMPOS_PERSONA, ETIQUETAS, MINIMO, FUERA_DE_LISTA, TIPOS_EMPRESA, accionistas, analizar, cadena, cambios, datos_socio, empresas_intermediarias,
+                     es_simplificado, fmt, foto, nombre_cortado, nombre_corto, nombre_de, nombre_parentesco, nombre_valores, plano, plano_doc, porcentaje_por_socio, porcentaje_total,
+                     sin_resolver, socio_por_id)
 from .reglas import a_fecha, corta, corte, estado_plazo, nombre_periodo, que_me_toca, ruc_valido, vencimiento
 
 CORREO = re.compile(r"[^@\s,;]+@[^@\s,;]+\.[A-Za-z]{2,}")
@@ -75,7 +76,8 @@ def _nombres_distintos(h: Hallazgos, exp: dict) -> None:
     for numero, vistos in exp["nombres_vistos"].items():
         formas = {}
         for nombre, docs in vistos.items():
-            formas.setdefault(" ".join(sorted(re.findall(r"\w+", nombre))), (nombre, docs[0]))
+            if not any(nombre_cortado(nombre, otro) for otro in vistos):
+                formas.setdefault(" ".join(sorted(re.findall(r"\w+", nombre))), (nombre, docs[0]))
         if len(formas) > 1 and numero in personas:
             detalle = "; ".join(f"«{n.title()}» en {d}" for n, d in formas.values())
             h.revisar(personas[numero], f"El nombre del documento {numero} está escrito de {len(formas)} maneras: {detalle}.", "nombres")
@@ -105,7 +107,7 @@ def _comparten_apellidos(exp: dict, s: dict, t: dict, porcentajes: dict) -> bool
 
 def _pareja_o_parientes(h: Hallazgos, exp: dict, s: dict, t: dict, porcentajes: dict) -> None:
     """Los porcentajes de cónyuges y parientes se suman. Avisa si nadie lo ha indicado."""
-    if _son_parientes(s, t) or _son_parientes(t, s) or s["sin_acciones"] or t["sin_acciones"]:
+    if _son_parientes(s, t) or _son_parientes(t, s) or any(x["sin_acciones"] or x["es_empresa"] for x in (s, t)):
         return
     if _esposos(exp, s, t):
         bajos = [(x, y) for x, y in ((s, t), (t, s)) if (porcentajes.get(x["id"]) or 100) < MINIMO]
@@ -133,7 +135,7 @@ def _socios(h: Hallazgos, exp: dict, periodo: str | None, hoy: date) -> None:
         return
     analisis = analizar(exp)
     fin = corte(periodo) if periodo else None
-    porcentajes = porcentaje_por_socio(exp)
+    porcentajes, totales = porcentaje_por_socio(exp), porcentaje_total(exp)
 
     recientes = [s for s in socios if set(s["fuentes"]) - {"copia_literal", "escritura"}]
     for s in socios:
@@ -142,7 +144,7 @@ def _socios(h: Hallazgos, exp: dict, periodo: str | None, hoy: date) -> None:
                                "si vendió sus acciones, quítalo.")
     for i, s in enumerate(socios):
         for t in socios[i + 1:]:
-            _pareja_o_parientes(h, exp, s, t, porcentajes)
+            _pareja_o_parientes(h, exp, s, t, totales)
     if tipo == "EIRL" and len(accionistas(exp)) != 1:
         h.revisar("socios", f"Una E.I.R.L. tiene un solo titular y aquí hay {len(accionistas(exp))}.")
     if tipo in ("SAC", "SA", "SRL") and len(accionistas(exp)) == 1:
@@ -155,35 +157,33 @@ def _socios(h: Hallazgos, exp: dict, periodo: str | None, hoy: date) -> None:
         s = a["socio"]
         quien = nombre_corto(exp, s)
         if s["es_empresa"]:
-            if (a["directo"] or 0) >= MINIMO:
-                h.falta(s["id"], f"{quien} es una empresa con {fmt(a['directo'])}%. Hay que declarar a las personas que están detrás, "
-                                 "con la cadena de titularidad. Esta versión no arma ese archivo, pero sí el mensaje para pedir los datos al cliente.")
-            else:
-                h.revisar(s["id"], f"{quien} es una empresa. Revisa si alguno de los otros socios también participa en ella.")
+            _empresa_socia(h, exp, a, hoy, fin)
             continue
         if s["sin_acciones"] and not a["califica"]:
             h.falta(s["id"], f"{quien} no tiene acciones y su pareja no llega a 10%: no se declara. Quítala de la lista.")
             continue
         if not a["califica"]:
-            if porcentajes.get(s["id"]) in (None, 0):
+            if s["detras"] and not a["total"]:
+                pass  # su porcentaje se pide en la ficha de la empresa
+            elif not a["total"]:
                 h.falta(s["id"], f"Falta el número de acciones o el porcentaje de {quien}.", "acciones")
             elif cunado := next((t for t in socios if t is not s and _hermano_de_la_pareja(exp, s, t)), None):
                 h.nota(s["id"], f"{quien} tiene los mismos apellidos que {cunado['conyuge'].title()}, pareja de {nombre_corto(exp, cunado)}. Si son hermanos, "
                                 f"con {nombre_corto(exp, cunado)} son cuñados: segundo grado de afinidad. SUNAT suma afinidad solo hasta el primero, "
-                                f"así que su {fmt(a['directo'])}% no se suma y no se declara.")
+                                f"así que su {fmt(a['total'])}% no se suma y no se declara.")
             elif not any(_esposos(exp, s, t) for t in socios if t is not s):
-                h.nota(s["id"], f"{quien} tiene {fmt(a['directo'])}% y no se declara. Si es cónyuge, conviviente o pariente de otro "
+                h.nota(s["id"], f"{quien} tiene {fmt(a['total'])}% y no se declara. Si es cónyuge, conviviente o pariente de otro "
                                 "socio, márcalo: sus porcentajes se suman.")
             continue
         if not s["es_rep"]:
             _persona(h, s, s["id"], hoy)
         elif not s["relacion"]:
             h.falta(s["id"], "Falta: relación con la empresa.", "relacion")
-        for campo in ("estado_civil", "fecha_formato") if s["sin_acciones"] else \
-                ("estado_civil", "acciones", "valor_nominal", "tipo_acciones", "fecha_cierta", "custodia", "fecha_formato"):
+        for campo in ("estado_civil", "fecha_formato"):
             if not s.get(campo):
-                nombre = nombre_valores(s["tipo_valor"]) if campo == "acciones" else ETIQUETAS[campo]
-                h.falta(s["id"], f"Falta: {nombre.lower()}.", campo)
+                h.falta(s["id"], f"Falta: {ETIQUETAS[campo].lower()}.", campo)
+        if a["directo"]:
+            _valores(h, s, hoy, fin)
         if s["estado_civil"] in ("02", "05"):
             for campo in ("doc_conyuge", "regimen"):
                 if not s[campo]:
@@ -192,32 +192,19 @@ def _socios(h: Hallazgos, exp: dict, periodo: str | None, hoy: date) -> None:
                 h.falta(s["id"], "El régimen no corresponde al estado civil: casado usa gananciales o separación; unión de hecho usa unión de hecho.", "regimen")
             if len(plano_doc(s["doc_conyuge"])) > 15:
                 h.falta(s["id"], "El documento del cónyuge lleva hasta 15 caracteres.", "doc_conyuge")
-        for campo in ("acciones", "valor_nominal"):
-            if s.get(campo) and not 0 < s[campo] < 10_000_000_000:
-                h.falta(s["id"], f"{ETIQUETAS[campo]}: debe ser mayor que 0.", campo)
-        tipo_acciones = plano(s["tipo_acciones"])
-        if len(tipo_acciones) > 30:
-            h.falta(s["id"], "El tipo de acciones lleva hasta 30 caracteres.", "tipo_acciones")
-        elif tipo_acciones and "VOTO" not in tipo_acciones:
-            h.revisar(s["id"], f"El tipo de acciones dice «{s['tipo_acciones']}». SUNAT pide indicar si tienen derecho a voto.", "tipo_acciones",
-                      {"campo": "tipo_acciones", "valor": "CON DERECHO A VOTO", "texto": "Cambiar a CON DERECHO A VOTO"})
         cierta, formato = a_fecha(s["fecha_cierta"]), a_fecha(s["fecha_formato"])
-        if cierta and cierta >= hoy:
-            h.falta(s["id"], "La fecha cierta debe ser anterior a hoy.", "fecha_cierta")
-        elif cierta and fin and cierta > fin:
-            h.revisar(s["id"], f"Su fecha cierta es {corta(cierta)}, después del corte ({corta(fin)}). A esa fecha todavía no era socio.", "fecha_cierta")
         if formato and formato > hoy:
             h.falta(s["id"], "La fecha del formato no puede ser posterior a hoy.", "fecha_formato")
         if formato and cierta and formato < cierta:
             h.revisar(s["id"], f"El formato tiene fecha {corta(formato)}, antes de la fecha cierta ({corta(cierta)}).", "fecha_formato")
-        if a["directo"] < MINIMO and s["parientes"] and all(p["relacion"] in FUERA_DE_LISTA for p in s["parientes"]):
+        if a["total"] < MINIMO and s["parientes"] and all(p["relacion"] in FUERA_DE_LISTA for p in s["parientes"]):
             h.revisar(s["id"], f"{quien} llega a 10% sumando a sus parientes, pero la lista de SUNAT no trae ese vínculo "
                                f"({nombre_parentesco(s['parientes'][0]['relacion']).lower()}). El Excel sale solo con su propiedad directa. Consulta a SUNAT cómo indicarlo.")
         for p in s["parientes"]:
             if p["fila"] and not p["relacion"]:
                 h.falta(s["id"], "Falta indicar el parentesco con el otro socio.")
 
-    if not any(a["califica"] for a in analisis) and not any(s["es_empresa"] for s in socios):
+    if not any(a["califica"] for a in analisis) and not sin_resolver(exp) and not any(s["es_empresa"] and not totales[s["id"]] for s in socios):
         h.falta("socios", "Ningún socio llega a 10%. En ese caso se declara a quien controla la empresa o a su gerente, y esta versión no arma ese archivo.")
 
     for campo, nombre in (("fecha_cierta", "La fecha cierta"), ("fecha_formato", "La fecha del formato")):
@@ -226,6 +213,65 @@ def _socios(h: Hallazgos, exp: dict, periodo: str | None, hoy: date) -> None:
             h.revisar("socios", f"{nombre} tiene el mismo día y mes, pero distinto año, entre socios: {', '.join(corta(f) for f in fechas)}. Revisa el año.", campo)
 
     _capital(h, exp, porcentajes)
+
+
+def _valores(h: Hallazgos, s: dict, hoy: date, fin: date | None) -> None:
+    """Las acciones que tiene a su nombre en la empresa que declara."""
+    for campo in ("acciones", "valor_nominal", "tipo_acciones", "fecha_cierta", "custodia"):
+        if not s.get(campo):
+            nombre = nombre_valores(s["tipo_valor"]) if campo == "acciones" else ETIQUETAS[campo]
+            h.falta(s["id"], f"Falta: {nombre.lower()}.", campo)
+    for campo in ("acciones", "valor_nominal"):
+        if s.get(campo) and not 0 < s[campo] < 10_000_000_000:
+            h.falta(s["id"], f"{ETIQUETAS[campo]}: debe ser mayor que 0.", campo)
+    tipo_acciones = plano(s["tipo_acciones"])
+    if len(tipo_acciones) > 30:
+        h.falta(s["id"], "El tipo de acciones lleva hasta 30 caracteres.", "tipo_acciones")
+    elif tipo_acciones and "VOTO" not in tipo_acciones:
+        h.revisar(s["id"], f"El tipo de acciones dice «{s['tipo_acciones']}». SUNAT pide indicar si tienen derecho a voto.", "tipo_acciones",
+                  {"campo": "tipo_acciones", "valor": "CON DERECHO A VOTO", "texto": "Cambiar a CON DERECHO A VOTO"})
+    cierta = a_fecha(s["fecha_cierta"])
+    if cierta and cierta >= hoy:
+        h.falta(s["id"], "La fecha cierta debe ser anterior a hoy.", "fecha_cierta")
+    elif cierta and fin and cierta > fin:
+        h.revisar(s["id"], f"Su fecha cierta es {corta(cierta)}, después del corte ({corta(fin)}). A esa fecha todavía no era socio.", "fecha_cierta")
+
+
+def _empresa_socia(h: Hallazgos, exp: dict, a: dict, hoy: date, fin: date | None) -> None:
+    """Una empresa en medio: sus dueños tienen que estar completos y sus datos van en el Excel de la cadena."""
+    s, quien = a["socio"], nombre_corto(exp, a["socio"])
+    if not a["total"]:
+        if not s["detras"]:
+            h.falta(s["id"], f"Falta el número de acciones o el porcentaje de {quien}.", "acciones")
+        return
+    en_medio = any(x["id"] == s["id"] for x in empresas_intermediarias(exp))
+    suma = round(sum(d["porcentaje"] or 0 for d in s["duenos"]), 3)
+    if not s["duenos"]:
+        if a["total"] >= MINIMO:
+            h.falta(s["id"], f"{quien} es una empresa con {fmt(a['total'])}%. Hay que declarar a las personas que están detrás: agrega a sus dueños en su ficha.")
+        elif not s["detras"]:
+            h.revisar(s["id"], f"{quien} es una empresa. Revisa si alguno de los otros socios también participa en ella.")
+    else:
+        for d in s["duenos"]:
+            if not d["porcentaje"]:
+                h.falta(f"{s['id']}>{d['socio']}", f"Falta el porcentaje de {nombre_corto(exp, socio_por_id(exp, d['socio']))} en {quien}.", "porcentaje")
+        if suma > 100.01:
+            h.falta(s["id"], f"Los dueños de {quien} suman {fmt(suma)}%, más de 100%.")
+        elif s["id"] in sin_resolver(exp) and all(d["porcentaje"] for d in s["duenos"]):
+            h.falta(s["id"], f"Falta el {fmt(100 - suma)}% de los dueños de {quien}. Ahí puede haber alguien que llegue a 10%.")
+        elif suma < 99.99 and all(d["porcentaje"] for d in s["duenos"]):
+            h.revisar(s["id"], f"Los dueños de {quien} suman {fmt(suma)}%. Con lo que falta nadie llega solo a 10%, salvo que también participe por otro lado.")
+    if not en_medio:
+        return
+    for campo, nombre in (("nombres", "razón social"), ("num_doc", "RUC" if s["es_residente"] else "número tributario de su país"), ("domicilio", "dirección")):
+        if not s[campo]:
+            h.falta(s["id"], f"Falta: {nombre}.", campo)
+    if not s["es_residente"] and not s["pais_residencia"]:
+        h.falta(s["id"], "Falta: país de residencia.", "pais_residencia")
+    if s["es_residente"] and s["num_doc"] and not ruc_valido(plano_doc(s["num_doc"])):
+        h.falta(s["id"], "El RUC no es válido.", "num_doc")
+    if not s["detras"] and any(t["raiz"] == s["id"] and t["nivel"] > 1 for t in cadena(exp)):
+        _valores(h, s, hoy, fin)  # de ellas salen los datos de quienes están detrás
 
 
 def _capital(h: Hallazgos, exp: dict, porcentajes: dict) -> None:
@@ -359,9 +405,11 @@ def revisar(exp: dict, hoy: date) -> list[dict]:
 def pendientes(exp: dict) -> list[tuple[str, str]]:
     """Datos leídos por IA o calculados que nadie ha confirmado: (donde, campo)."""
     lista = [("empresa", c) for c in exp["empresa"]["pendientes"]] + [("rep", c) for c in exp["representante"]["pendientes"]]
+    en_medio = {s["id"] for s in empresas_intermediarias(exp)}
     for a in analizar(exp):
         s = a["socio"]
-        if a["califica"] or not a["directo"]:
+        lista += [(f"{s['id']}>{d['socio']}", c) for d in s["duenos"] for c in d["pendientes"]]
+        if a["califica"] or not a["total"] or s["id"] in en_medio:
             lista += [(s["id"], c) for c in s["pendientes"] if not (s["es_rep"] and c in CAMPOS_PERSONA)]
     return lista
 

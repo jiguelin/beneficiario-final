@@ -31,11 +31,12 @@ Las tablas de la base se crean solas la primera vez. Si cambias `requirements.tx
 | `bf/validaciones.py` | Lo que falta, las alertas y las notas |
 | `bf/solicitud.py` | Mensaje para pedir datos al cliente, por WhatsApp o correo |
 | `bf/excel_sunat.py` | Llena el Excel oficial sin tocar sus macros |
+| `bf/excel_cadena.py` | Llena el segundo Excel de SUNAT, el de la cadena de titularidad |
 | `bf/impresos.py`, `bf/paquete.py` | PDF para firmar, hoja de sustento y ZIP final |
 | `bf/almacen.py` | Neon, memoria de la sesión y respaldo |
 | `datos/parametros.json` | UIT, feriados, cronogramas y tramos |
 | `datos/catalogos.json` | Códigos de la hoja PARÁMETROS del Excel oficial |
-| `plantilla/` | Utilitario oficial de SUNAT, sin cambios |
+| `plantilla/` | Utilitario oficial de SUNAT, sin cambios, y su Excel de la cadena de titularidad, sin los datos de ejemplo |
 
 ## Qué hay que actualizar
 
@@ -48,9 +49,11 @@ Todo está en `datos/parametros.json`:
 
 ## Alcance
 
-Cubre personas jurídicas cuyos socios son personas naturales: primera declaración, actualización, sustitutoria y rectificatoria, con propiedad directa e indirecta por parentesco.
+Cubre personas jurídicas: primera declaración, actualización, sustitutoria y rectificatoria, con propiedad directa, indirecta por parentesco e indirecta por cadena de titularidad.
 
-No arma todavía el Excel cuando un socio con 10% o más es una empresa (cadena de titularidad); sí el mensaje para pedir los datos de quienes están detrás. Tampoco cubre a beneficiarios por control o por puesto administrativo superior, ni entes jurídicos. En esos casos la app avisa y no genera el Excel.
+**Cuando un socio es una empresa**, peruana o de otro país, se agregan sus dueños en su ficha, con cuantos niveles haga falta. El porcentaje se multiplica en cada nivel y se suman los caminos. Con 10% o más, la persona se declara con tipo de propiedad 03, y la app llena además el Excel «Datos de la cadena de titularidad», que se adjunta al formulario. SUNAT no explica qué poner en número de valores, valor nominal, fecha cierta y custodia en ese caso: la app usa la parte proporcional de las acciones de la empresa socia y los datos de esas acciones, y lo deja escrito en la hoja de sustento.
+
+No cubre a beneficiarios por control o por puesto administrativo superior, mandatarios ni entes jurídicos. En esos casos la app avisa y no genera el Excel.
 
 SUNAT cifra los archivos CT y GE con su propio programa. La app no lo imita: esos archivos los genera el botón del Excel oficial, en una PC con Windows.
 

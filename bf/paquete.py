@@ -7,8 +7,8 @@ import unicodedata
 import zipfile
 from datetime import date
 
-from . import excel_sunat, impresos
-from .modelo import analizar, datos_socio, es_simplificado, filas, fmt, plano_doc, titulo
+from . import excel_cadena, excel_sunat, impresos
+from .modelo import analizar, datos_socio, es_simplificado, filas, fmt, lleva_cadena, plano_doc, titulo
 from .parametros import CATALOGOS
 from .reglas import que_me_toca
 from .validaciones import alertas_sin_revisar, bloqueos, clave_hallazgo, revisar
@@ -28,13 +28,19 @@ def general(exp: dict, toca: dict) -> dict:
     e = exp["empresa"]
     return {"ruc": e["ruc"], "periodo": toca["periodo"], "razon_social": e["razon_social"].strip(), "celular": re.sub(r"\s", "", e["celular"]),
             "correo": e["correo"].strip(), "rectifica": toca["tipo"] in ("sustitutoria", "rectificatoria"),
-            "orden_anterior": exp["orden_anterior"].strip()}
+            "orden_anterior": exp["orden_anterior"].strip(), "complementarios": lleva_cadena(exp)}
 
 
 def excel_lleno(exp: dict, toca: dict) -> bytes:
     base, g, f = excel_sunat.utilitario(), general(exp, toca), filas(exp)
     listo = excel_sunat.llenar(base["xlsm"], g, f)
     excel_sunat.comprobar(listo, g, f)
+    return listo
+
+
+def excel_de_la_cadena(exp: dict) -> bytes:
+    listo = excel_cadena.llenar(exp)
+    excel_cadena.comprobar(listo, exp)
     return listo
 
 
@@ -47,9 +53,11 @@ def pasos_sol(exp: dict, periodo: str) -> list[str]:
         return comienzo + ["Elige «Presentar Formulario Simplificado». Se abre «Información a presentar».",
                            "Copia cada dato de la guía en su campo, revisa y presiona Enviar.",
                            "Descarga la constancia del Buzón Electrónico y súbela a esta app."]
+    cadena = [f"Adjunta también el Excel de la cadena de titularidad, {excel_cadena.nombre(exp, periodo)}, donde el formulario pide los archivos complementarios. "
+              "Va tal como está, sin comprimirlo."] if lleva_cadena(exp) else []
     return comienzo + ["Deja sin marcar «Formulario Simplificado».",
                        "En «Archivo de Control» adjunta el ZIP que dice _CT_.",
-                       "En «Archivo Plano General» adjunta el ZIP que dice _GE_. Los dos deben ser de la misma generación.",
+                       "En «Archivo Plano General» adjunta el ZIP que dice _GE_. Los dos deben ser de la misma generación.", *cadena,
                        "Presiona Enviar. No descomprimas ni cambies el nombre de los ZIP.",
                        "Descarga la constancia del Buzón Electrónico y súbela a esta app."]
 
@@ -110,13 +118,14 @@ def leeme(exp: dict, periodo: str) -> str:
 
 
 def armar(exp: dict, autor: str, hoy: date) -> dict:
-    """Devuelve {nombre, zip, excel}. excel es None si corresponde el formulario simplificado."""
+    """Devuelve {nombre, zip, excel, cadena}. excel es None si corresponde el formulario simplificado; cadena, si no hay una empresa en medio."""
     faltan = bloqueos(exp, hoy)
     if faltan:
         raise ValueError("Todavía no se puede generar: " + faltan[0])
     toca = que_me_toca(exp, hoy)
     periodo, simple = toca["periodo"], es_simplificado(exp)
     excel = None if simple else excel_lleno(exp, toca)
+    cadena = excel_de_la_cadena(exp) if lleva_cadena(exp) else None
     revisadas = [h for h in revisar(exp, hoy) if h["nivel"] == "revisar" and clave_hallazgo(h) in exp["revisados"]]
     revisadas += [h for h in alertas_sin_revisar(exp, hoy) if h not in revisadas]
     base = f"{nombre_seguro(titulo(exp))} - FV3800 {periodo.replace('/', '-')}"
@@ -126,12 +135,14 @@ def armar(exp: dict, autor: str, hoy: date) -> dict:
         if excel:
             z.writestr(f"{base}/{CARPETA_EXCEL}/FV3800UtilitarioExcel.xlsm", excel)
             z.writestr(f"{base}/{CARPETA_EXCEL}/aesshell.exe", excel_sunat.utilitario()["exe"])
+        if cadena:
+            z.writestr(f"{base}/1 Excel de SUNAT/{excel_cadena.nombre(exp, periodo)}", cadena)
         for a in analizar(exp):
             if a["califica"]:
                 quien = nombre_seguro(datos_socio(exp, a["socio"])["nombres"].title())
                 z.writestr(f"{base}/2 Formatos para firmar/Formato - {quien}.pdf", impresos.formato_bf(exp, a["socio"]))
         z.writestr(f"{base}/3 Sustento/Hoja de sustento.pdf", impresos.hoja_sustento(exp, toca, revisadas, autor, hoy))
-    return {"nombre": f"{base}.zip", "zip": salida.getvalue(), "excel": excel, "periodo": periodo}
+    return {"nombre": f"{base}.zip", "zip": salida.getvalue(), "excel": excel, "cadena": cadena, "nombre_cadena": excel_cadena.nombre(exp, periodo), "periodo": periodo}
 
 
 # ── Antes de subir a SOL ──────────────────────────────────────────────────────

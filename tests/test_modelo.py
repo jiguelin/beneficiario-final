@@ -121,3 +121,12 @@ def test_cambios_respecto_a_lo_declarado(exp):
     exp["socios"][1]["domicilio"] = "JR. OTRO 999, AREQUIPA"
     lista = M.cambios(antes, M.foto(exp))
     assert any("pasó de 95% a 50%" in c for c in lista) and any("domicilio de Luis" in c for c in lista)
+
+
+def test_un_nombre_cortado_por_sunat_no_es_otro_nombre():
+    assert M.iguales("nombres", "ANA DEL CA PRUEBA INVENTADA", "Ana del Carmen Prueba Inventada")
+    assert not M.iguales("nombres", "ANA PRUEBA INVENTADA", "ANA MARIA PRUEBA INVENTADA") and not M.iguales("nombres", "ANA PRUEBA LIMA", "ANA PRUEBO LIMA")
+    e = M.nuevo()
+    M.poner(e, "rep", "nombres", "ANA DEL CA PRUEBA INVENTADA", "710.pdf", "texto")
+    M.poner(e, "rep", "nombres", "ANA DEL CARMEN PRUEBA INVENTADA", "ficha.pdf", "texto")
+    assert e["representante"]["nombres"] == "ANA DEL CARMEN PRUEBA INVENTADA" and not e["conflictos"]

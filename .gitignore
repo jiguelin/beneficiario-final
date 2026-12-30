@@ -6,6 +6,7 @@
 *.pdf
 *.xlsm
 *.xlsx
+!plantilla/CadenaTitularidad.xlsx
 *.docx
 *.jpg
 *.jpeg

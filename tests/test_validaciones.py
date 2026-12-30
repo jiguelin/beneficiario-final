@@ -86,7 +86,7 @@ def test_simplificado_con_dos_beneficiarios(exp, hoy):
 def test_socio_empresa_bloquea_y_explica(exp, hoy):
     s = modelo.agregar_socio(exp, es_empresa=True)
     s.update(num_doc="20999999914", nombres="OTRA EMPRESA S.A.", acciones=5000.0)
-    assert any("cadena de titularidad" in b for b in V.bloqueos(exp, hoy))
+    assert any("personas que están detrás" in b for b in V.bloqueos(exp, hoy))
 
 
 def test_pareja_que_tambien_es_socia(exp, hoy):

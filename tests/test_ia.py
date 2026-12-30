@@ -11,8 +11,8 @@ from bf import carga, ia, modelo
 
 VACIA = dict(papel="OTRO", nombres="", apellidos="", tipo_documento="NO FIGURA", numero_documento="", fecha_nacimiento="", nacionalidad="",
              estado_civil="NO FIGURA", nombre_conyuge="", documento_conyuge="", domicilio="", correo="", telefono="", cargo="", acciones=0, porcentaje=0,
-             valor_nominal=0, fecha_cierta="", fecha_formato="", datos_dudosos=[])
-VACIO = dict(clase="OTRO", archivos=[1], razon_social="", ruc="", capital=0, personas=[], cambios_posteriores=[], numero_orden="", periodo="",
+             valor_nominal=0, fecha_cierta="", fecha_formato="", datos_dudosos=[], es_empresa=False)
+VACIO = dict(clase="OTRO", archivos=[1], razon_social="", ruc="", pais="", numero_tributario_extranjero="", domicilio_empresa="", capital=0, personas=[], cambios_posteriores=[], numero_orden="", periodo="",
              fecha_presentacion="", archivos_recibidos=[])
 
 
@@ -100,3 +100,25 @@ def test_si_claude_falla_el_archivo_queda_anotado():
 
     r, = carga.con_claude(leidos, falla, ia.grupos)
     assert r["lectura"]["avisos"] == ["La cuenta de Anthropic no tiene saldo."]
+
+
+def test_contrato_de_una_empresa_extranjera_llena_a_los_duenos_de_la_socia(exp):
+    sur = modelo.agregar_socio(exp, es_empresa=True)
+    sur.update(nombres="FICTICIA DEL SUR SRL", num_doc="210000000019", es_residente=False, tipo_doc="08", pais_residencia="UY", acciones=90000.0)
+    d = documento(clase="ESCRITURA", razon_social="Ficticia del Sur S.R.L.", pais="uy", numero_tributario_extranjero="21.000000.0019", domicilio_empresa="Calle Oriental 100",
+                  personas=[dict(papel="SOCIO", nombres="Maria", apellidos="Prueba Surena", tipo_documento="DOCUMENTO DE IDENTIDAD DE OTRO PAIS",
+                                 numero_documento="1.234.567-8", acciones=60),
+                            dict(papel="SOCIO", nombres="Norte Holding LLC", tipo_documento="NUMERO TRIBUTARIO DE OTRO PAIS", numero_documento="99-887766", es_empresa=True, acciones=40)])
+    r, = ia.leer([{"nombre": "contrato.png", "datos": foto()}], Cliente(d))
+    antes = len(modelo.accionistas(exp))
+    modelo.fusionar(exp, r, "contrato.png")
+    maria, norte = (modelo.socio_por_id(exp, x["socio"]) for x in sur["duenos"])
+    assert [x["porcentaje"] for x in sur["duenos"]] == [60.0, 40.0] and len(modelo.accionistas(exp)) == antes and not exp["conflictos"]
+    assert (maria["tipo_doc"], maria["num_doc"], maria["es_residente"]) == ("09", "1234567-8", False)
+    assert (norte["es_empresa"], norte["tipo_doc"], sur["domicilio"], sur["pais_origen"]) == (True, "08", "Calle Oriental 100", "UY")
+
+
+def test_ficha_de_la_socia_peruana_se_queda_en_el_expediente_abierto():
+    leidos = [{"nombre": "a", "carpeta": "", "huella": "1", "lectura": {"tipo": "ficha_ruc", "empresa": {"ruc": "20999999914"}}}]
+    assert list(carga.repartir(leidos, "20999999906", True, {"20999999914"})) == ["20999999906"]
+    assert list(carga.repartir(leidos, "20999999906", True)) == ["20999999914"]

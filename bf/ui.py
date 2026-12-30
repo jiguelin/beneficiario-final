@@ -111,12 +111,16 @@ def _ayuda(objeto: dict, campo: str, extra: str = "") -> str | None:
 def _al_cambiar(donde: str, campo: str, llave: str, convertir: Callable) -> None:
     if escribir_a_mano(sesion.exp(), donde, campo, convertir(st.session_state[llave])):
         sesion.cambio(f"Cambió {ETIQUETAS.get(campo, campo).lower()} de {'la empresa' if donde == 'empresa' else nombre_de(sesion.exp(), donde)}")
-        if campo in ("num_doc", "nombres") and reacomodar(sesion.exp()):
+        if campo == "es_residente" and not (o := objeto_de(sesion.exp(), donde))["num_doc"]:  # aún no se escribe su documento: se propone el que corresponde
+            o["tipo_doc"] = "08" if not o["es_residente"] else "06" if o.get("es_empresa") else "01"
             sesion.refrescar()
+        if (campo in ("num_doc", "nombres") and reacomodar(sesion.exp())) or campo == "nombres":
+            sesion.refrescar()  # el nombre también se ve en otras fichas
 
 
-def texto(donde: str, campo: str, etiqueta: str = "", ayuda: str = "", maximo: int | None = None, **extra) -> None:
-    o, k = objeto_de(sesion.exp(), donde), clave(donde, campo)
+def texto(donde: str, campo: str, etiqueta: str = "", ayuda: str = "", maximo: int | None = None, sitio: str = "", **extra) -> None:
+    """sitio distingue el mismo dato cuando se puede escribir en dos lugares de la pantalla."""
+    o, k = objeto_de(sesion.exp(), donde), clave(donde, campo) + sitio
     st.text_input(_etiqueta(o, campo, etiqueta), value=str(o.get(campo) or ""), key=k, help=_ayuda(o, campo, ayuda), max_chars=maximo,
                   on_change=_al_cambiar, args=(donde, campo, k, lambda v: (v or "").strip()), **extra)
 
@@ -130,6 +134,11 @@ def a_numero(texto_: str) -> float | None:
         return None
 
 
+def a_porcentaje(texto_: str) -> float | None:
+    """Aquí la coma es decimal: 33,333 es 33.333."""
+    return a_numero((texto_ or "").replace(",", ".").replace("%", ""))
+
+
 def con_miles(valor) -> str:
     if valor in (None, ""):
         return ""
@@ -140,7 +149,7 @@ def con_miles(valor) -> str:
 def numero(donde: str, campo: str, etiqueta: str = "", ayuda: str = "") -> None:
     o, k = objeto_de(sesion.exp(), donde), clave(donde, campo)
     st.text_input(_etiqueta(o, campo, etiqueta), value=con_miles(o.get(campo)), key=k, help=_ayuda(o, campo, ayuda),
-                  on_change=_al_cambiar, args=(donde, campo, k, a_numero))
+                  on_change=_al_cambiar, args=(donde, campo, k, a_porcentaje if campo == "porcentaje" else a_numero))
     if st.session_state.get(k) and a_numero(st.session_state[k]) is None:
         st.caption(":red[Escribe solo números.]")
 

@@ -6,7 +6,7 @@ import time
 import streamlit as st
 
 from bf import sesion, ui
-from bf.modelo import titulo
+from bf.modelo import al_dia, titulo
 from bf.pantallas import archivos, documentos, empresas, revision, toca
 from bf.reglas import corta
 from bf.validaciones import ESTADOS, estado, pendientes
@@ -50,6 +50,8 @@ def entrar() -> bool:
 
 if not entrar():
     st.stop()
+if (abierta := sesion.exp()) and any("duenos" not in s for s in abierta["socios"]):
+    al_dia(abierta)  # la app se actualizó mientras esta empresa estaba abierta
 
 
 # ── Barra lateral ─────────────────────────────────────────────────────────────

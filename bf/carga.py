@@ -6,7 +6,7 @@ from collections.abc import Callable
 from datetime import date
 
 from . import lectores
-from .modelo import anotar_buen_contribuyente, fusionar, iguales
+from .modelo import anotar_buen_contribuyente, empresa_socia_de, fusionar, iguales
 
 # Primero los documentos con los datos más completos y vigentes. La copia literal va al final: muestra a los fundadores.
 PRIORIDAD = ["excel_3800", "ficha_ruc", "matricula", "reporte", "fv710", "fv621", "envio_3800", "archivo_sunat", "formato_bf",
@@ -34,11 +34,20 @@ def leer_archivos(subidos: list[tuple[str, bytes]], avisar: Callable[[int, int, 
 
 
 def ruc_de(leido: dict) -> str:
-    return (leido["lectura"].get("empresa") or {}).get("ruc", "")
+    return leido.get("va_en") or (leido["lectura"].get("empresa") or {}).get("ruc", "")
 
 
-def repartir(leidos: list[dict], ruc_abierto: str = "", hay_abierto: bool = False) -> dict[str, list[dict]]:
-    """RUC → documentos. Los que no dicen su RUC (DNI, escaneos) se asignan por carpeta; '' son los que nadie reclama."""
+def de_la_abierta(leido: dict, ruc_abierto: str) -> dict:
+    return {**leido, "va_en": ruc_abierto}
+
+
+def repartir(leidos: list[dict], ruc_abierto: str = "", hay_abierto: bool = False, socias: set[str] = frozenset()) -> dict[str, list[dict]]:
+    """RUC → documentos. Los que no dicen su RUC (DNI, escaneos) se asignan por carpeta; '' son los que nadie reclama.
+
+    socias: RUC de las empresas socias de la que está abierta. Sus documentos son de este expediente, no de otra empresa.
+    """
+    if hay_abierto:
+        leidos = [de_la_abierta(x, ruc_abierto) if ruc_de(x) in socias else x for x in leidos]
     grupos: dict[str, list[dict]] = {}
     por_carpeta: dict[str, set[str]] = {}
     for x in leidos:
@@ -71,7 +80,7 @@ def aplicar(exp: dict, leidos: list[dict]) -> list[dict]:
     anotados = []
     for x in sorted(leidos, key=orden):
         lectura = x["lectura"]
-        if x["huella"] in conocidos:
+        if x["huella"] in conocidos and not empresa_socia_de(exp, lectura):
             anotar_buen_contribuyente(exp, lectura)  # las fichas leídas antes de que la app mirara este dato
         if lectura["tipo"] in SIN_DATOS or x["huella"] in conocidos:
             continue
@@ -115,7 +124,7 @@ def reclamar(sueltos: list[dict], expedientes: list[dict]) -> tuple[dict[str, li
         candidatos = []
         for e in expedientes:
             suyos = {e["representante"]["num_doc"], *(s["num_doc"] for s in e["socios"]), *(s["doc_conyuge"] for s in e["socios"])} - {""}
-            if (empresa.get("ruc") and empresa["ruc"] == e["empresa"]["ruc"]) or documentos & suyos or \
+            if (empresa.get("ruc") and empresa["ruc"] == e["empresa"]["ruc"]) or documentos & suyos or empresa_socia_de(e, x["lectura"]) or \
                     (empresa.get("razon_social") and e["empresa"]["razon_social"] and iguales("razon_social", empresa["razon_social"], e["empresa"]["razon_social"])):
                 candidatos.append(e["id"])
         if len(set(candidatos)) == 1:

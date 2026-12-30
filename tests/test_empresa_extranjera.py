@@ -25,7 +25,7 @@ def test_la_lee_como_empresa_no_domiciliada(exp_uy):
 def test_nunca_va_por_el_simplificado_ni_genera(exp_uy, hoy):
     forma = modelo.forma_de_presentar(exp_uy)
     assert forma["simple"] is False and "personas que están detrás" in forma["motivo"]
-    assert any("cadena de titularidad" in b for b in validaciones.bloqueos(exp_uy, hoy))
+    assert any("personas que están detrás" in b for b in validaciones.bloqueos(exp_uy, hoy))
 
 
 def test_pide_lo_de_la_empresa_y_lo_de_sus_duenos(exp_uy, hoy):

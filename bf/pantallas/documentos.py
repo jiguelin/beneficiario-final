@@ -5,8 +5,8 @@ import streamlit as st
 
 from .. import carga, ia, sesion, ui
 from ..lectores import NOMBRES_TIPO
-from ..modelo import (anotar_pareja, anotar_socio_suelto, cambiar_representante, descartar_suelta, nombre_corto, nuevo, pareja_probable,
-                      posibles_parejas, titulo)
+from ..modelo import (anotar_dueno_suelto, anotar_pareja, anotar_socio_suelto, cambiar_representante, descartar_suelta, nombre_corto, nuevo, pareja_probable,
+                      plano_doc, posibles_parejas, titulo)
 from ..validaciones import pendientes
 from . import pedir
 
@@ -72,10 +72,11 @@ def procesar(subidos: list[tuple[str, bytes]], dentro: bool) -> None:
         resumen["sin_uso"] = sum(x["lectura"]["tipo"] in carga.SIN_DATOS for x in leidos)
         utiles = [x for x in leidos if x["lectura"]["tipo"] not in carga.SIN_DATOS]
         ruc_abierto = abierto["empresa"]["ruc"] if abierto else ""
-        rucs = {carga.ruc_de(x) for x in utiles} - {""}
+        socias = {plano_doc(s["num_doc"]) for s in abierto["socios"] if s["es_empresa"] and s["num_doc"]} if ruc_abierto else set()
+        rucs = {carga.ruc_de(x) for x in utiles} - {""} - socias
         if abierto and not ruc_abierto and len(rucs) == 1:
             ruc_abierto = next(iter(rucs))
-        grupos = carga.repartir(utiles, ruc_abierto, bool(abierto) and (bool(ruc_abierto) or not rucs))
+        grupos = carga.repartir(utiles, ruc_abierto, bool(abierto) and (bool(ruc_abierto) or not rucs), socias)
         guardados = {f["datos"]["empresa"]["ruc"]: f["id"] for f in sesion.otros()} if len(grupos) > 1 or not abierto else {}
         tocados: dict[str, dict] = {}
         for ruc, docs in grupos.items():
@@ -203,6 +204,7 @@ def _quienes_son(exp: dict) -> None:
                 if st.button(ui.md(f"Sí, es la pareja de {nombre_corto(exp, socio)}"), key=f"{k}.si", type="primary", icon=":material/check:"):
                     _es_pareja(exp, i, quien, socio["id"])
             opciones = {f"pareja.{s['id']}": f"Es la pareja de {nombre_corto(exp, s)}" for s in posibles_parejas(exp, p)}
+            opciones |= {f"dueno.{s['id']}": f"Es dueño(a) de {nombre_corto(exp, s)}, la empresa socia" for s in exp["socios"] if s["es_empresa"]}
             opciones |= {"socio": "Es otro socio, con acciones", "gerente": "Es el nuevo gerente", "nadie": "No va en esta declaración"}
             a, b = st.columns([2.2, 1], vertical_alignment="bottom")
             elegido = a.selectbox("Si no lo es, elige qué es en la empresa" if probable else "Elige qué es en la empresa", list(opciones), index=None, key=f"{k}.que",
@@ -210,7 +212,9 @@ def _quienes_son(exp: dict) -> None:
             if b.button("Usar", key=f"{k}.usar", disabled=not elegido, width="stretch"):
                 if elegido.startswith("pareja."):
                     _es_pareja(exp, i, quien, elegido.split(".", 1)[1])
-                if elegido == "socio":
+                if elegido.startswith("dueno."):
+                    anotar_dueno_suelto(exp, i, elegido.split(".", 1)[1])
+                elif elegido == "socio":
                     anotar_socio_suelto(exp, i)
                 elif elegido == "gerente":
                     exp["personas_sueltas"].pop(i)

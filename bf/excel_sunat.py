@@ -126,14 +126,14 @@ def _valor_celda(columna: str, valor):
 
 
 def llenar(xlsm: bytes, general: dict, filas: list[dict]) -> bytes:
-    """general: ruc, periodo, razon_social, celular, correo, rectifica (bool), orden_anterior."""
+    """general: ruc, periodo, razon_social, celular, correo, rectifica (bool), orden_anterior, complementarios (bool: va el Excel de la cadena)."""
     anio, mes = partes(general["periodo"])
     if not 2019 <= anio <= 2028:
         raise ErrorPlantilla(f"El Excel de SUNAT no tiene el año {anio}.")
     entrada = zipfile.ZipFile(io.BytesIO(xlsm))
     textos = _Textos(entrada.read(TEXTOS).decode("utf-8"))
     rectifica = 1 if general.get("rectifica") else 2
-    listas = {"D13": anio - 2018, "G13": mes, "D22": 2, "D23": rectifica}
+    listas = {"D13": anio - 2018, "G13": mes, "D22": 1 if general.get("complementarios") else 2, "D23": rectifica}
 
     hoja1 = entrada.read(HOJA_GENERAL).decode("utf-8")
     for celda, valor in {"F12": int(general["ruc"]), **listas, "F18": general["razon_social"], "F20": general["celular"],
@@ -196,7 +196,7 @@ def comprobar(xlsm: bytes, general: dict, filas: list[dict]) -> None:
     b = _celdas(z, hojas["BENEFICIARIOS"], textos, PRIMERA_FILA + len(filas) + 1)
     anio, mes = partes(general["periodo"])
     esperado = {"F12": general["ruc"], "D13": str(anio - 2018), "G13": str(mes), "F18": _limpio(general["razon_social"]),
-                "F20": general["celular"], "F21": _limpio(general["correo"]), "D23": "1" if general.get("rectifica") else "2"}
+                "F20": general["celular"], "F21": _limpio(general["correo"]), "D22": "1" if general.get("complementarios") else "2", "D23": "1" if general.get("rectifica") else "2"}
     malas = [k for k, v in esperado.items() if g.get(k, "") != v]
     for i, fila in enumerate(filas):
         gris = apagadas(fila)
