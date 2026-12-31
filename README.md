@@ -53,6 +53,8 @@ Cubre personas jurídicas: primera declaración, actualización, sustitutoria y 
 
 **Cuando un socio es una empresa**, peruana o de otro país, se agregan sus dueños en su ficha, con cuantos niveles haga falta. El porcentaje se multiplica en cada nivel y se suman los caminos. Con 10% o más, la persona se declara con tipo de propiedad 03, y la app llena además el Excel «Datos de la cadena de titularidad», que se adjunta al formulario. SUNAT no explica qué poner en número de valores, valor nominal, fecha cierta y custodia en ese caso: la app usa la parte proporcional de las acciones de la empresa socia y los datos de esas acciones, y lo deja escrito en la hoja de sustento.
 
+Si la empresa socia ya declaró, sus dueños se traen de su Excel FV 3800 o, si también es cliente, de su propio expediente en la app. Los archivos CT y GE no sirven para esto porque están cifrados. El cargo y la fecha del formato no se copian: son propios de cada empresa que declara.
+
 No cubre a beneficiarios por control o por puesto administrativo superior, mandatarios ni entes jurídicos. En esos casos la app avisa y no genera el Excel.
 
 **Lo que el cliente responde por mensaje** se puede subir como .txt o pegar en «Documentos». La fecha de matrimonio se lee sin IA y va solo en el formato que se firma ante notario, en «Desde»; si el mensaje trae más datos, lo lee Claude. Si no queda claro de quién es un dato, la app lo pregunta.

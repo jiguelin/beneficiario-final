@@ -849,24 +849,47 @@ def _fusionar_socia(exp: dict, socia: dict, lectura: dict, doc: str) -> list[str
     for campo, valor in datos.items():
         if campo != "nombres" or not socia["nombres"]:
             poner(exp, socia["id"], campo, valor, doc, via)
+    avisos = lectura.setdefault("avisos", [])
+    if lectura.get("generado"):
+        avisos.append(f"Este archivo de {nombre} está cifrado por SUNAT y no se puede leer. Basta con el Excel que lo generó.")
+        return []
     if any(datos.values()):
         tomado.append(f"datos de {nombre}, empresa socia")
     duenos = lectura.get("socios") or []
-    acciones = [d.get("acciones") or 0 for d in duenos]
-    partes = porcentajes(acciones) if duenos and all(acciones) else [d.get("porcentaje") for d in duenos]
+    acciones, declarado = [d.get("acciones") or 0 for d in duenos], [d.get("porcentaje") for d in duenos]
+    estan_todos = not all(declarado) or sum(declarado) > 99.9  # el Excel solo lleva a quienes tienen 10% o más: con ellos solos no sale el total
+    partes = porcentajes(acciones) if duenos and all(acciones) and estan_todos else declarado
+    if periodo := (lectura.get("declarado") or {}).get("periodo"):
+        avisos.append(f"Son los dueños que {nombre} declaró en {periodo}. Confirma que siguen siendo los mismos.")
+        if any(p.get("persona") for p in lectura.get("parentescos") or []):
+            avisos.append(f"{nombre} también declaró a alguien por parentesco, sin acciones propias. Si corresponde, agrégalo en su ficha.")
     for d, parte in zip(duenos, partes):
         anotar_nombre(exp, d.get("num_doc", ""), d.get("nombres", ""), doc)
         s = buscar_socio(exp, d.get("num_doc", ""), d.get("nombres", ""))
         s = agregar_dueno(exp, socia["id"], bool(d.get("es_empresa")), s["id"] if s else "")
-        poner(exp, f"{socia['id']}>{s['id']}", "porcentaje", parte, doc, via)
+        if d.get("es_residente") is False and not s["es_rep"]:
+            s["es_residente"] = False
+        poner(exp, f"{socia['id']}>{s['id']}", "porcentaje", parte, doc, d.get("_via", {}).get("acciones", via))
         suyo = _para_no_residente(s, d)
-        for campo in CAMPOS_PERSONA + ["estado_civil", "conyuge", "doc_conyuge"]:
+        for campo in CAMPOS_PERSONA + ["estado_civil", "conyuge", "doc_conyuge", "regimen", "regimen_desde"]:
             if campo != "es_residente":
                 poner(exp, "rep" if s["es_rep"] and campo in CAMPOS_PERSONA else s["id"], campo, suyo.get(campo), doc, d.get("_via", {}).get(campo, via))
     if duenos:
         tomado.append(f"{len(duenos)} dueño{'s' if len(duenos) != 1 else ''} de {nombre}")
         reacomodar(exp)
     return tomado
+
+
+def traer_duenos(exp: dict, eid: str, otro: dict) -> list[str]:
+    """La empresa socia también es cliente y está en la app: usa los socios de su expediente. Lo que allá falta confirmar, aquí también."""
+    socios = []
+    for s in accionistas(otro):
+        d, rep = datos_socio(otro, s), otro["representante"]
+        dato = {c: d[c] for c in CAMPOS_PERSONA + ["estado_civil", "conyuge", "doc_conyuge", "regimen", "regimen_desde", "acciones", "porcentaje", "es_empresa"]}
+        por_confirmar = [c for c in s["pendientes"] if not (s["es_rep"] and c in CAMPOS_PERSONA)] + (rep["pendientes"] if s["es_rep"] else [])
+        socios.append({**{c: v for c, v in dato.items() if v not in ("", None)}, "_via": {c: "claude" for c in por_confirmar}})
+    lectura = {"tipo": "expediente", "via": "texto", "socios": socios}
+    return _fusionar_socia(exp, socio_por_id(exp, eid), lectura, f"expediente de {titulo(otro)}")
 
 
 def cadena(exp: dict) -> list[dict]:
@@ -954,7 +977,10 @@ def valores_por_cadena(exp: dict, sid: str) -> dict:
     pct = porcentaje_por_socio(exp)
     acciones = [(socio_por_id(exp, raiz)["acciones"] or 0) * parte / pct[raiz] for raiz, parte in aportes.items() if pct.get(raiz)]
     principal = socio_por_id(exp, max(aportes, key=aportes.get))
-    return {**{c: principal[c] for c in ("tipo_valor", "valor_nominal", "tipo_acciones", "fecha_cierta", "custodia")}, "acciones": round(sum(acciones), 3)}
+    total = sum(acciones)
+    holgura = 0.00001 * sum(socio_por_id(exp, raiz)["acciones"] or 0 for raiz in aportes)  # 66.667% de 600 da 400.002, pero son 400
+    total = float(round(total)) if abs(total - round(total)) <= holgura else round(total, 3)
+    return {**{c: principal[c] for c in ("tipo_valor", "valor_nominal", "tipo_acciones", "fecha_cierta", "custodia")}, "acciones": total}
 
 
 # ── Porcentajes y quién califica ──────────────────────────────────────────────

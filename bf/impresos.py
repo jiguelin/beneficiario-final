@@ -15,7 +15,7 @@ from reportlab.platypus import KeepTogether, PageBreak, Paragraph, SimpleDocTemp
 from .modelo import (analizar, cadena, cambios, datos_socio, desde_regimen, fmt, forma_de_presentar, foto, lleva_cadena, nombre_corto,
                      nombre_parentesco, pais_origen, pareja_declarada, pareja_es_socia, plano_doc, socio_por_id, titulo, tramos_a_declarar, valores_por_cadena)
 from .parametros import CATALOGOS, FUENTES
-from .reglas import ETIQUETA_SUMA, calcular_ingresos, corta, corte, estado_plazo, larga, nombre_periodo
+from .reglas import ETIQUETA_SUMA, calcular_ingresos, corta, corte, estado_plazo, larga, nombre_periodo, un_punto
 
 AZUL, GRIS, LINEA = colors.HexColor("#1e3a5f"), colors.HexColor("#f1f4f8"), colors.HexColor("#c5ced9")
 ANCHO = A4[0] - 36 * mm
@@ -30,7 +30,7 @@ CENTRO = ParagraphStyle("centro", parent=NORMAL, alignment=TA_CENTER)
 
 
 def esc(texto) -> str:
-    return str(texto if texto not in (None, "") else "").replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+    return un_punto(texto).replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
 
 
 def P(texto, estilo=NORMAL) -> Paragraph:

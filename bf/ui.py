@@ -10,7 +10,7 @@ import streamlit as st
 from . import sesion
 from .modelo import ETIQUETAS, escribir_a_mano, fmt, nombre_de, objeto_de, reacomodar
 from .parametros import CATALOGOS
-from .reglas import a_fecha
+from .reglas import a_fecha, un_punto
 
 ESTILO = """
 <style>
@@ -55,7 +55,7 @@ EXPLICA = {
 
 def md(texto) -> str:
     """Escapa lo que Markdown interpretaría como formato: _CT_, correos con guion bajo, nombres con asteriscos."""
-    return re.sub(r"([\\`*_{}\[\]<>|~$#:])", r"\\\1", str(texto if texto is not None else ""))
+    return re.sub(r"([\\`*_{}\[\]<>|~$#:])", r"\\\1", un_punto(texto))
 
 
 def cabeza(titulo: str, detalle: str) -> None:

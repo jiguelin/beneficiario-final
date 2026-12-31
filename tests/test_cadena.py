@@ -267,3 +267,63 @@ def test_formato_claro_para_quien_firma(exp):
     s["estado_civil"] = "01"
     t = texto_pdf(impresos.formato_bf(exp, s))
     assert "Desde: _" not in t and t.count("No corresponde") >= 6
+
+
+# ── La empresa socia ya declaró, o también es cliente ─────────────────────────
+@pytest.fixture
+def con_peruana(exp):
+    """40% de una empresa peruana y 60% de una persona."""
+    exp["socios"], exp["capitales"] = [], []
+    socia = empresa(agregar_socio(exp, True), "20999999914", "SOCIA INVENTADA S.A.C.", acciones=600.0, **COMUN)
+    persona(agregar_socio(exp), "70000011", "PERSONA DIRECTA UNO", acciones=900.0, **COMUN)
+    return exp, socia
+
+
+def declaracion(*socios):
+    return {"tipo": "excel_3800", "via": "excel", "avisos": [], "empresa": {"ruc": "20999999914", "razon_social": "SOCIA INVENTADA S.A.C."},
+            "declarado": {"periodo": "2026/07"}, "socios": [
+                {"tipo_doc": "01", "num_doc": f"7000005{i}", "nombres": f"DUENO INVENTADO {'ABC'[i]}", "acciones": a, "porcentaje": p, "estado_civil": "02",
+                 "regimen": "01", "relacion": "04", "fecha_formato": "2026-07-24"} for i, (a, p) in enumerate(socios)]}
+
+
+def test_el_excel_de_la_socia_llena_a_sus_duenos(con_peruana):
+    exp, socia = con_peruana
+    lectura = declaracion((1000.0, 66.66), (500.0, 33.34))
+    modelo.fusionar(exp, lectura, "socia.xlsm")
+    assert [d["porcentaje"] for d in socia["duenos"]] == [66.667, 33.333] and not modelo.sin_resolver(exp) and not exp["conflictos"]
+    a = {x["socio"]["num_doc"]: x["total"] for x in analizar(exp) if x["califica"]}
+    assert a == {"70000011": 60.0, "70000050": 26.667, "70000051": 13.333}
+    s = modelo.buscar_socio(exp, "70000050")
+    assert modelo.valores_por_cadena(exp, s["id"])["acciones"] == 400.0  # y no 400.002
+    assert s["regimen"] == "01" and not s["relacion"] and not s["fecha_formato"]  # el cargo y el formato firmado son de la otra empresa
+    assert any("2026/07" in x for x in lectura["avisos"]) and exp["declarado_antes"] is None
+
+
+def test_si_la_socia_no_declaro_a_todos_no_se_infla_el_porcentaje(con_peruana):
+    """El Excel no lleva a quien tiene menos de 10%: 500 y 300 acciones de 1,000 son 50% y 30%, no 62.5% y 37.5%."""
+    exp, socia = con_peruana
+    modelo.fusionar(exp, declaracion((500.0, 50.0), (300.0, 30.0)), "socia.xlsm")
+    assert [d["porcentaje"] for d in socia["duenos"]] == [50.0, 30.0]
+
+
+def test_los_archivos_cifrados_de_la_socia_no_aportan(con_peruana):
+    exp, socia = con_peruana
+    lectura = lectores.leer("FV3800_202607_20999999914_GE_20260909_195633.zip", b"")
+    assert modelo.fusionar(exp, lectura, "ge.zip") == [] and "Basta con el Excel" in lectura["avisos"][0] and not exp["generados"]
+
+
+def test_sin_doble_punto_despues_de_sac():
+    from bf.reglas import un_punto
+    assert (un_punto("Faltan los dueños de Alfa S.A.C.. Con ellos"), un_punto("sigue...")) == ("Faltan los dueños de Alfa S.A.C. Con ellos", "sigue...")
+
+
+def test_traer_de_la_ficha_de_la_socia(con_peruana):
+    exp, socia = con_peruana
+    otro = modelo.nuevo()
+    otro["empresa"].update(ruc="20999999914", razon_social="SOCIA INVENTADA S.A.C.", tipo="SAC")
+    for i, n in enumerate((700.0, 250.0, 50.0)):
+        persona(agregar_socio(otro), f"7000006{i}", f"DUENO INVENTADO {'ABC'[i]}", acciones=n)
+    otro["socios"][1]["pendientes"] = ["acciones"]
+    modelo.traer_duenos(exp, socia["id"], otro)
+    assert [d["porcentaje"] for d in socia["duenos"]] == [70.0, 25.0, 5.0] and [d["pendientes"] for d in socia["duenos"]] == [[], ["porcentaje"], []]
+    assert not modelo.sin_resolver(exp) and otro["socios"][0]["acciones"] == 700.0

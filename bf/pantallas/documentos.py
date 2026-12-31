@@ -279,14 +279,14 @@ def _lista(exp: dict) -> None:
         return
     mensuales = [d for d in exp["documentos"] if d["tipo"] == "fv621"]
     for d in exp["documentos"]:
-        if d["tipo"] == "fv621" or d["tipo"] == "archivo_sunat":
+        if d["tipo"] == "fv621" or d["tipo"] == "archivo_sunat" and not d["avisos"]:
             continue
         with st.container(border=True):
             icono = ":green[:material/check_circle:]" if d["tomado"] else ":orange[:material/warning:]"
             st.markdown(f"{icono} **{NOMBRES_TIPO.get(d['tipo'], 'Documento')}** · {ui.md(d['nombre'].replace('_', ' '))}")
             if d["tomado"]:
                 leido = " Leído con Claude: confirma los datos en «Revisión»." if d["via"] == "claude" else ""
-                st.caption(f"Se tomó: {ui.md('; '.join(d['tomado']))}.{leido}")
+                st.caption(f"Se tomó: {ui.md('; '.join(d['tomado']) + '.')}{leido}")
             for a in d["avisos"]:
                 st.caption(f":orange[{ui.md(a)}]")
             _errores(d)

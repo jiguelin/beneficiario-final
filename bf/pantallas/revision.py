@@ -3,10 +3,10 @@ from __future__ import annotations
 
 import streamlit as st
 
-from .. import sesion, ui
-from ..modelo import (ETIQUETAS, FUERA_DE_LISTA, MINIMO, TIPOS_EMPRESA, accionistas, agregar_dueno, agregar_socio, analizar, cadena, declarar_pareja, desde_regimen, escribir_a_mano, fmt,
+from .. import carga, sesion, ui
+from ..modelo import (ETIQUETAS, FUERA_DE_LISTA, MINIMO, TIPOS_EMPRESA, accionistas, agregar_dueno, agregar_socio, analizar, cadena, declarar_pareja, desde_regimen, empresa_socia_de, escribir_a_mano, fmt,
                       forma_de_presentar, lleva_cadena, marcar_pariente, nombre_corto, nombre_de, nombre_parentesco, nombre_valores, objeto_de, pareja_declarada,
-                      pareja_es_socia, pueden_ser_duenos, quitar_dueno, quitar_socio, resolver, sin_resolver, socio_por_id, valores_por_cadena)
+                      pareja_es_socia, pueden_ser_duenos, quitar_dueno, quitar_socio, plano_doc, resolver, sin_resolver, traer_duenos, socio_por_id, valores_por_cadena)
 from ..parametros import CATALOGOS, enlace
 from ..reglas import a_fecha, corta
 from ..validaciones import clave_hallazgo, en_palabras, pendientes, revisar
@@ -301,6 +301,8 @@ def _duenos(exp: dict, s: dict, a: dict) -> None:
     suma = sum(d["porcentaje"] or 0 for d in s["duenos"])
     if s["duenos"]:
         st.caption(f"Suman {fmt(suma)}%." + (" Falta completar a los demás dueños." if sid in sin_resolver(exp) else "") + " Los demás datos de cada uno van en su ficha, más abajo.")
+    if s["es_residente"] and not (0 < a["total"] < MINIMO):
+        _traer_duenos(exp, s)
     conocidos = pueden_ser_duenos(exp, sid)
     x, y = st.columns(2)
     if x.button("Agregar persona", key=f"dp.{exp['id']}.{sid}", icon=":material/person_add:", width="stretch"):
@@ -317,6 +319,54 @@ def _duenos(exp: dict, s: dict, a: dict) -> None:
             if st.button("Agregar", key=f"dca.{exp['id']}.{sid}", disabled=not elegido):
                 agregar_dueno(exp, sid, sid=elegido)
                 _hecho(f"Agregó un dueño de {nombre}")
+
+
+def _traer_duenos(exp: dict, s: dict) -> None:
+    """La empresa socia ya declaró o también es cliente: sus dueños no se escriben de nuevo."""
+    sid, nombre = s["id"], nombre_corto(exp, s)
+    k = f"td.{exp['id']}.{st.session_state.vuelta}.{sid}"
+    if aviso := st.session_state.pop(f"traido.{sid}", None):
+        (st.success if aviso[0] else st.warning)(ui.md(aviso[1]))
+    with st.popover("¿Ya declaró su beneficiario final? Trae sus datos", icon=":material/download:", width="stretch", key=f"{k}.pop"):
+        st.markdown("**Con su Excel FV 3800.** Sube el Excel lleno de esa declaración. Los archivos CT y GE no sirven: SUNAT los cifra.")
+        archivo = st.file_uploader("Excel FV 3800", type=["xlsm", "xlsx", "zip"], key=f"{k}.xls", label_visibility="collapsed")
+        st.markdown("**Si también está en esta app,** no hace falta el Excel.")
+        buscar = st.button("Traer de su ficha en la app", key=f"{k}.app", icon=":material/search:", disabled=not s["num_doc"])
+    if archivo:
+        _aviso_de_traer(sid, *_duenos_del_excel(exp, s, archivo.name, archivo.getvalue()))
+    if buscar:
+        ruc = plano_doc(s["num_doc"])
+        otro = next((f["datos"] for f in sesion.otros() if f["datos"]["empresa"]["ruc"] == ruc), None)
+        if not otro or not accionistas(otro):
+            _aviso_de_traer(sid, False, f"{nombre} no está en la app{' con sus socios' if otro else ''}. Sube su Excel o agrega a sus dueños.")
+        traer_duenos(exp, sid, otro)
+        _aviso_de_traer(sid, True, f"Se tomaron los dueños de {nombre} desde su expediente. Confirma que siguen siendo los mismos.")
+
+
+def _duenos_del_excel(exp: dict, s: dict, archivo: str, datos: bytes) -> tuple[bool, str]:
+    nombre = nombre_corto(exp, s)
+    try:
+        leidos = [x for x in carga.leer_archivos([(archivo, datos)]) if x["lectura"]["tipo"] == "excel_3800" and x["lectura"].get("empresa")]
+    except ValueError as e:
+        return False, str(e)
+    if not leidos:
+        return False, "Ese archivo no es un Excel FV 3800 con datos."
+    suyos = [x for x in leidos if (empresa_socia_de(exp, x["lectura"]) or {}).get("id") == s["id"]]
+    if not suyos:
+        e = leidos[0]["lectura"]["empresa"]
+        return False, f"Ese Excel es de {e.get('razon_social', 'otra empresa')} (RUC {e.get('ruc', '')}) y aquí se espera el de {nombre}"
+    anotados = carga.aplicar(exp, suyos)
+    if not anotados:
+        return False, "Ese Excel ya estaba leído."
+    return True, " ".join([f"Se tomó: {'; '.join(t for d in anotados for t in d['tomado'])}.", *(x for d in anotados for x in d["avisos"])])
+
+
+def _aviso_de_traer(sid: str, bien: bool, texto: str) -> None:
+    st.session_state[f"traido.{sid}"] = (bien, texto)
+    if bien:
+        _hecho("Trajo a los dueños de una empresa socia")
+    sesion.refrescar()
+    st.rerun()
 
 
 def _hecho(accion: str) -> None:

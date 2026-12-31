@@ -1,6 +1,7 @@
 """Reglas fijas: periodo, vencimiento, plazos, multa y porcentajes. Aquí no interviene la IA."""
 from __future__ import annotations
 
+import re
 from datetime import date, timedelta
 
 from .parametros import PARAMETROS
@@ -19,6 +20,11 @@ COLUMNA = {0: 0, 1: 1, 2: 2, 3: 2, 4: 3, 5: 3, 6: 4, 7: 4, 8: 5, 9: 5}
 
 
 # ── Fechas ────────────────────────────────────────────────────────────────────
+def un_punto(texto) -> str:
+    """«Alfa S.A.C..» → «Alfa S.A.C.». No toca los puntos suspensivos."""
+    return re.sub(r"(?<!\.)\.\.(?!\.)", ".", str(texto if texto is not None else ""))
+
+
 def a_fecha(valor) -> date | None:
     """Acepta date, 'AAAA-MM-DD' o 'dd/mm/aaaa'."""
     if isinstance(valor, date):
