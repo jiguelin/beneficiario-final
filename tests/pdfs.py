@@ -84,3 +84,22 @@ def escaneo() -> bytes:
     c.rect(100, 100, 300, 500)
     c.save()
     return b.getvalue()
+
+
+def constancia_3800(orden="123456", periodo="2026/07", fecha="09/09/2026 23:25") -> bytes:
+    """Como la que llega al Buzón: los títulos y los datos se dibujan por separado, y el nombre del archivo se parte en dos líneas."""
+    b, p = io.BytesIO(), periodo.replace("/", "")
+    c = canvas.Canvas(b, pagesize=A4)
+    c.setFont("Helvetica", 9)
+    filas = [("Nro Orden", orden), ("Tipo de declaración", "Formulario Virtual"), ("Nro Formulario", "FV3800 - Beneficiario Final"), ("RUC", RUC), ("Razón Social", RAZON),
+             ("Periodo", periodo), ("Fecha de Presentación", fecha)]
+    for x, columna in ((40, [t for t, _ in filas]), (190, [":"] * len(filas)), (200, [d for _, d in filas])):
+        for i, texto in enumerate(columna):
+            c.drawString(x, 760 - 20 * i, texto)
+    c.drawString(220, 800, "Constancia de Presentación")
+    for i, (tipo, sigue, clase, hora) in enumerate((("Archivo de Control", "", "CT", "195629"), ("Archivo Plano", "General", "GE", "195633"))):
+        y = 560 - 40 * i
+        c.drawString(40, y, tipo), c.drawString(160, y, f"FV3800_{p}_{RUC}_{clase}_2"), c.drawString(360, y, "archivo de control"), c.drawString(500, y, "1")
+        c.drawString(40, y - 12, sigue), c.drawString(160, y - 12, f"0260909_{hora}.zip")
+    c.save()
+    return b.getvalue()

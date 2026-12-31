@@ -71,7 +71,17 @@ def al_dia(exp: dict) -> dict:
     for s in exp["socios"]:
         completar(socio_vacio(), s)
         _corregir_empresa(s)
+    _quitar_constancias_mal_leidas(exp)
     return exp
+
+
+def _quitar_constancias_mal_leidas(exp: dict) -> None:
+    """Una versión anterior guardaba la constancia de SUNAT sin su número ni su periodo. Se retira para poder subirla de nuevo."""
+    malas = {h.get("doc") for h in exp["historial"] if h.get("doc") and not h.get("orden") and not h.get("periodo")}
+    exp["historial"] = [h for h in exp["historial"] if h.get("doc") not in malas or h.get("orden")]
+    exp["documentos"] = [d for d in exp["documentos"] if d["nombre"] not in malas]
+    exp["empresa"]["razon_social"] = exp["empresa"]["razon_social"].lstrip(": ")
+    exp["conflictos"] = [c for c in exp["conflictos"] if not (c["campo"] == "razon_social" and str(c["nuevo"]).startswith(":"))]
 
 
 def _corregir_empresa(s: dict) -> None:
@@ -577,6 +587,12 @@ def _corregir(exp: dict, donde: str, campo: str, valor, doc: str) -> None:
     elif valor:
         escribir_a_mano(exp, donde, campo, valor)
         objeto["origen"][campo] = {"doc": doc, "via": "texto"}
+
+
+def declarado_en(exp: dict, periodo: str) -> dict | None:
+    """Lo que se envió en ese periodo, según el Excel que se subió."""
+    antes = exp["declarado_antes"] or {}
+    return antes if antes.get("socios") and antes.get("periodo") == periodo else None
 
 
 def olvidar_porcentajes(exp: dict) -> None:

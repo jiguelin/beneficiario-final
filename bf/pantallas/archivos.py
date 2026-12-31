@@ -7,7 +7,7 @@ import zipfile
 import streamlit as st
 
 from .. import impresos, paquete, sesion, ui
-from ..modelo import analizar, anotar_envio, cambios, datos_socio, desde_regimen, es_simplificado, foto, nombre_corto, titulo
+from ..modelo import analizar, anotar_envio, cambios, datos_socio, declarado_en, desde_regimen, es_simplificado, foto, nombre_corto, titulo
 from ..reglas import corta, que_me_toca
 from ..validaciones import alertas_sin_revisar, bloqueos, clave_hallazgo, en_palabras, presentada
 
@@ -18,13 +18,19 @@ MIME_XLSX = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
 def mostrar() -> None:
     exp, hoy = sesion.exp(), sesion.hoy()
     toca = que_me_toca(exp, hoy)
+    if toca["nada"] and exp["historial"]:
+        ultimo = exp["historial"][-1]
+        ui.tarjeta(ui.VERDE, "Presentado", [f"Periodo {ultimo.get('periodo') or 'sin dato'}, N.° de orden {ultimo.get('orden') or 'sin dato'}"
+                                            f"{', el ' + corta(ultimo['fecha']) if ultimo.get('fecha') else ''}.", "No tienes que presentar nada más, salvo que algo cambie o tenga un error."])
+        siguiente(exp, ultimo)
+        return
     if toca["nada"]:
         ui.tarjeta(ui.VERDE, "No tiene que presentar nada", [toca["motivo"]])
         return
     if toca["periodo"] and (enviado := presentada(exp, toca)):
         ui.tarjeta(ui.VERDE, "Presentado", [f"Periodo {enviado['periodo']}, N.° de orden {enviado.get('orden') or 'sin dato'}"
                                             f"{', el ' + corta(enviado['fecha']) if enviado.get('fecha') else ''}."])
-        _siguiente(exp, enviado)
+        siguiente(exp, enviado)
         if not st.toggle("Ver los archivos de esta declaración"):
             return
     _formatos(exp)
@@ -180,17 +186,17 @@ def registrar(exp: dict, toca: dict, orden: str, fecha) -> None:
     sesion.cambio(f"Registró la presentación {orden}, periodo {toca['periodo']}")
 
 
-def _siguiente(exp: dict, ultimo: dict) -> None:
+def siguiente(exp: dict, ultimo: dict) -> None:
     """Desde una declaración presentada: empezar una actualización o una corrección."""
     a, b = st.columns(2)
-    if a.button("Hubo un cambio: preparar una nueva", icon=":material/update:", width="stretch"):
+    if a.button("Hubo un cambio", icon=":material/update:", width="stretch"):
         _empezar(exp, "cambio", ultimo)
-    if b.button("Había un error: corregirla", icon=":material/edit:", width="stretch"):
+    if b.button("Había un error", icon=":material/edit:", width="stretch"):
         _empezar(exp, "error", ultimo)
 
 
 def _empezar(exp: dict, situacion: str, ultimo: dict) -> None:
-    exp["declarado_antes"] = {**(ultimo.get("foto") or foto(exp)), "periodo": ultimo["periodo"], "doc": f"envío {ultimo.get('orden', '')}"}
+    exp["declarado_antes"] = {**(ultimo.get("foto") or declarado_en(exp, ultimo.get("periodo", "")) or foto(exp)), "periodo": ultimo["periodo"], "doc": f"envío {ultimo.get('orden', '')}"}
     exp.update(situacion=situacion, base_orden=ultimo.get("orden", ""), periodo_manual="", motivo_manual="", fecha_cambio="", fecha_comunicacion="", notificada="", revisados=[])
     exp["periodo_anterior"], exp["orden_anterior"] = (ultimo["periodo"], ultimo.get("orden", "")) if situacion == "error" else ("", "")
     sesion.cambio("Empezó una " + ("actualización" if situacion == "cambio" else "corrección"))

@@ -6,7 +6,7 @@ from collections.abc import Callable
 from datetime import date
 
 from . import lectores
-from .modelo import anotar_buen_contribuyente, empresa_socia_de, fusionar, iguales, olvidar_porcentajes
+from .modelo import anotar_buen_contribuyente, declarado_en, empresa_socia_de, foto, fusionar, iguales, olvidar_porcentajes
 
 # Primero los documentos con los datos más completos y vigentes. La copia literal va al final: muestra a los fundadores.
 PRIORIDAD = ["excel_3800", "ficha_ruc", "matricula", "reporte", "fv710", "fv621", "envio_3800", "archivo_sunat", "formato_bf",
@@ -94,7 +94,25 @@ def aplicar(exp: dict, leidos: list[dict]) -> list[dict]:
         conocidos.add(x["huella"])
         anotados.append(entrada)
     olvidar_porcentajes(exp)
+    for orden in {(x["lectura"].get("constancia") or {}).get("orden") for x in leidos} - {None, ""}:
+        _ya_declaro(exp, orden)
     return anotados
+
+
+def _ya_declaro(exp: dict, orden: str) -> None:
+    """La constancia responde sola la pregunta «¿ya declaró?». Si se está preparando una corrección, da el número de la que se corrige."""
+    from .reglas import que_me_toca
+    from .validaciones import bloqueos, presentada
+    envio = next((h for h in exp["historial"] if h.get("orden") == orden), None)
+    if not envio or not envio.get("periodo"):
+        return
+    hoy = date.today()
+    if exp["situacion"] == "error" and not exp["orden_anterior"] and exp["periodo_anterior"] in ("", envio["periodo"]):
+        exp["periodo_anterior"], exp["orden_anterior"] = envio["periodo"], orden
+    elif exp["situacion"] in ("", "primera") and not presentada(exp, que_me_toca(exp, hoy)):
+        exp["situacion"] = "sin_cambios"
+    if exp["situacion"] in ("primera", "sin_cambios") and not envio.get("foto") and not declarado_en(exp, envio["periodo"]) and not bloqueos(exp, hoy):
+        envio["foto"] = foto(exp)  # se preparó aquí: lo declarado es lo que hay ahora
 
 
 def _nombre_unico(exp: dict, nombre: str, carpeta: str) -> str:

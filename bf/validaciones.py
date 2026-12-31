@@ -451,6 +451,12 @@ def alertas_sin_revisar(exp: dict, hoy: date) -> list[dict]:
     return [h for h in revisar(exp, hoy) if h["nivel"] == "revisar" and clave_hallazgo(h) not in exp["revisados"]]
 
 
+def otro_periodo_le_tocaba(exp: dict, envio: dict, hoy: date) -> str:
+    """El periodo que le tocaba por primera vez, si no es el de su envío. Puede estar bien: una actualización va en el mes del cambio."""
+    tocaba = que_me_toca({**exp, "situacion": "primera", "periodo_manual": ""}, hoy).get("periodo")
+    return tocaba if tocaba and envio.get("periodo") and tocaba not in {h.get("periodo") for h in exp["historial"]} else ""
+
+
 def presentada(exp: dict, toca: dict) -> dict | None:
     """El envío que ya cumple con lo que toca ahora, si existe. No cuentan los envíos de los que parte una corrección o actualización."""
     corrige = toca["tipo"] in ("sustitutoria", "rectificatoria")
@@ -475,7 +481,7 @@ def estado(exp: dict, hoy: date) -> dict:
     r = {"periodo": periodo or "", "vence": None, "dias": None, "clave": "falta", "faltan": 0, "tipo": toca["tipo"]}
     if toca["nada"]:
         ultimo = exp["historial"][-1] if exp["historial"] else {}
-        return {**r, "clave": "nada", "periodo": ultimo.get("periodo", "")}
+        return {**r, "clave": "presentado" if ultimo else "nada", "periodo": ultimo.get("periodo", "")}
     if periodo:
         plazo = estado_plazo(periodo, exp["empresa"]["ruc"], hoy, exp["buen_contribuyente"], toca.get("limite"))
         r.update(vence=plazo["vence"], dias=plazo["dias"])

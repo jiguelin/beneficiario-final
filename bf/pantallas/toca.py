@@ -4,11 +4,12 @@ from __future__ import annotations
 import streamlit as st
 
 from .. import sesion, ui
-from ..modelo import forma_de_presentar
+from ..modelo import declarado_en, forma_de_presentar
 from ..parametros import PARAMETROS, enlace
 from ..reglas import (ETIQUETA_SUMA, FIN_NUEVAS, INICIO_NUEVAS, SITUACIONES, UIT, a_fecha, calcular_ingresos, corta, estado_plazo,
                       fechas_vencimiento, larga, multa, nombre_periodo, partes, que_me_toca, tramo_anterior, tramos)
-from ..validaciones import presentada
+from ..validaciones import otro_periodo_le_tocaba, presentada
+from . import archivos
 
 TIPO = {"original": "Declaración original", "actualizacion": "Nueva declaración por cambio de datos", "sustitutoria": "Sustitutoria",
         "rectificatoria": "Rectificatoria"}
@@ -136,6 +137,16 @@ def _error(exp: dict) -> None:
 # ── Resultado ─────────────────────────────────────────────────────────────────
 def _resultado(exp: dict, toca: dict, hoy) -> None:
     st.subheader("Qué me toca")
+    if toca["nada"] and exp["historial"]:
+        ultimo = exp["historial"][-1]
+        _ya_presentado(ultimo, ultimo.get("periodo") or "sin dato", None)
+        if tocaba := otro_periodo_le_tocaba(exp, ultimo, hoy):
+            st.warning(f"La primera declaración de esta empresa tocaba en {tocaba}. Si la de {ultimo['periodo']} fue por un cambio, está bien. "
+                       "Si fue la primera, revísalo: SUNAT no la toma como presentada si se hizo en otro periodo.")
+        if not ultimo.get("foto") and not declarado_en(exp, ultimo.get("periodo", "")):
+            st.info("Sube también el Excel que se envió, en «Documentos». Así, si algo cambia, la app sabe qué se había declarado.")
+        archivos.siguiente(exp, ultimo)
+        return
     if toca["nada"]:
         ui.tarjeta(ui.VERDE, "No tiene que presentar nada", [toca["motivo"]])
         return
@@ -146,6 +157,7 @@ def _resultado(exp: dict, toca: dict, hoy) -> None:
     plazo = estado_plazo(periodo, ruc, hoy, exp["buen_contribuyente"], toca.get("limite"))
     if previo := presentada(exp, toca):
         _ya_presentado(previo, periodo, plazo["vence"] if toca["tipo"] == "original" else None)
+        archivos.siguiente(exp, previo)
         st.markdown(f"**Por qué ese periodo:** {ui.md(toca['motivo'])}")
         return
     lineas = [f"{TIPO[toca['tipo']]}. Se declara a los socios que había el {larga(plazo['corte'])}."]
@@ -192,7 +204,7 @@ def _ya_presentado(envio: dict, periodo: str, vence) -> None:
         if vence:
             detalle += f". {'Dentro del plazo' if fecha <= vence else 'Fuera del plazo'}: vencía el {larga(vence)}"
     ui.tarjeta(ui.VERDE, f"Periodo {periodo}: ya se presentó", [detalle + ".", "Si está bien, no tienes que presentar nada más. "
-               "Si algo cambió o tenía un error, marca esa respuesta en la lista."])
+               "Si algo cambió o tenía un error, prepárala de nuevo desde aquí o desde «Archivos»."])
 
 
 def _vencida(exp: dict, vence, tipo: str) -> None:

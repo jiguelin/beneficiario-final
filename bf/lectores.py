@@ -643,20 +643,22 @@ def leer_fv621(datos: bytes) -> dict:
 
 # ── Envío del FV 3800 (pantalla Resumen o constancia) ─────────────────────────
 def leer_envio(datos: bytes) -> dict:
-    texto, _, _ = texto_rapido(datos, 5)
-    return interpretar_envio(texto)
+    with pdfplumber.open(io.BytesIO(datos)) as pdf:  # por líneas: en la constancia, los títulos y los datos vienen en columnas separadas
+        return interpretar_envio("\n".join(p.extract_text() or "" for p in pdf.pages[:5]))
 
 
 def interpretar_envio(texto: str) -> dict:
     t = re.sub(r"[ \t]+", " ", texto)
+    # el nombre largo se parte en dos líneas, con las otras columnas en medio: «…_CT_2 archivo de control 1 / 0260909_195629.zip»
+    t = re.sub(r"(FV3800_\d{6}_\d{11}_[A-Z]{2}_\d*)(?![\w.])([^\n]*)\n(?:[A-Za-z ]* )?(\d*_?\d+\.\w+)", r"\1\3\2", t)
     dato = lambda patron: (re.search(patron, t, re.I) or [None, ""])[1].strip()
     archivos = sorted(set(re.findall(r"FV3800_\d{6}_\d{11}_(?:CT|GE|IA)[\w]*\.\w+", t)))
-    periodo = dato(r"Per[ií]odo:?\s*(20\d{2}/?\d{2})")
+    periodo = dato(r"Per[ií]odo ?:?\s*(20\d{2}/?\d{2})")
     fecha = a_fecha(dato(r"Fecha[^:\n]*:?\s*(\d{2}/\d{2}/\d{4})"))
     return {"tipo": "envio_3800", "via": "texto", "avisos": [],
-            "empresa": {k: v for k, v in {"ruc": dato(r"RUC:?\s*(\d{11})"),
-                                          "razon_social": dato(r"Raz[oó]n Social:?\s*(.+)")}.items() if v},
-            "constancia": {"orden": dato(r"(?:Nro|N[uú]mero)\.?\s*(?:de\s*)?Orden:?\s*(\d+)"),
+            "empresa": {k: v for k, v in {"ruc": dato(r"RUC ?:?\s*(\d{11})"),
+                                          "razon_social": dato(r"Raz[oó]n Social ?:?\s*(.+)")}.items() if v},
+            "constancia": {"orden": dato(r"(?:Nro|N[uú]mero)\.?\s*(?:de\s*)?Orden ?:?\s*(\d+)"),
                            "periodo": periodo if "/" in periodo else (f"{periodo[:4]}/{periodo[4:]}" if periodo else ""),
                            "fecha": fecha.isoformat() if fecha else "", "archivos": archivos,
                            "simplificado": not archivos, "es_resumen": "en breve se le enviar" in t.lower()}}
