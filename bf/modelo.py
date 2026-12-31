@@ -426,6 +426,8 @@ def fusionar(exp: dict, lectura: dict, doc: str) -> list[str]:
     via, tomado = lectura.get("via", "texto"), []
     if socia := empresa_socia_de(exp, lectura):
         return _fusionar_socia(exp, socia, lectura, doc)
+    if lectura.get("tabla"):
+        return _fusionar_tabla(exp, lectura, doc)
 
     if anotar_buen_contribuyente(exp, lectura):
         tomado.append("régimen de buenos contribuyentes")
@@ -530,6 +532,58 @@ def fusionar(exp: dict, lectura: dict, doc: str) -> list[str]:
         tomado.append(lectura["resumen"])
     completar_acciones(exp)
     return tomado
+
+
+def _de_la_tabla(exp: dict, fila: dict, entre: list[dict]) -> dict | None:
+    """«JAIME MONTOYA» o «BEATRIZ ELENA»: basta una parte del nombre si solo le corresponde a uno."""
+    if fila["num_doc"] and (igual := [s for s in entre if datos_socio(exp, s)["num_doc"] == fila["num_doc"]]):
+        return igual[0]
+    palabras = set(re.findall(r"\w{2,}", plano(fila["nombres"])))
+    posibles = [s for s in entre if palabras and palabras <= set(re.findall(r"\w{2,}", plano(datos_socio(exp, s)["nombres"])))]
+    return posibles[0] if len(posibles) == 1 else None
+
+
+def _fusionar_tabla(exp: dict, lectura: dict, doc: str) -> list[str]:
+    """La hoja del equipo con las acciones de cada socio. También sirve para los dueños de una empresa socia, si los nombres son los suyos."""
+    tabla, avisos = lectura["tabla"], lectura.setdefault("avisos", [])
+    grupos = [(None, accionistas(exp))] + [(e, [socio_por_id(exp, d["socio"]) for d in e["duenos"]]) for e in exp["socios"] if e["duenos"]]
+    empresa, pares = max(((e, [(f, _de_la_tabla(exp, f, entre)) for f in tabla]) for e, entre in grupos), key=lambda g: sum(bool(s) for _, s in g[1]))
+    if not any(s for _, s in pares):
+        avisos.append("Los nombres de la hoja no coinciden con los socios. Sube primero la Ficha RUC o agrega a los socios, y vuelve a subir la hoja.")
+        return []
+    if faltan := [f["nombres"].title() for f, s in pares if not s]:
+        avisos.append(f"En la hoja figura {', '.join(faltan)}, y no se reconoce entre los socios. Agrégalo o revisa el nombre.")
+    if len({s["id"] for _, s in pares if s}) < sum(bool(s) for _, s in pares):
+        avisos.append("Dos filas de la hoja parecen ser de la misma persona. Revisa los nombres completos.")
+        return []
+    partes = porcentajes([f["acciones"] for f in tabla]) if all(f["acciones"] for f in tabla) else [f["porcentaje"] for f in tabla]
+    for (f, s), parte in zip(pares, partes):
+        if s and empresa:
+            _corregir(exp, f"{empresa['id']}>{s['id']}", "porcentaje", parte, doc)
+        elif s and f["acciones"]:
+            poner(exp, s["id"], "acciones", f["acciones"], doc, "texto")
+            poner(exp, s["id"], "valor_nominal", f["valor_nominal"], doc, "texto")
+        elif s:
+            _corregir(exp, s["id"], "porcentaje", parte, doc)
+    que = "acciones" if tabla[0]["acciones"] and not empresa else "porcentaje"
+    return [f"{que} de {', '.join(nombre_corto(exp, s) for _, s in pares if s)}" + (f", dueños de {nombre_corto(exp, empresa)}" if empresa else "")]
+
+
+def _corregir(exp: dict, donde: str, campo: str, valor, doc: str) -> None:
+    """La hoja se hace para corregir el porcentaje de la Ficha RUC: vale más que él. Lo escrito a mano no se pisa."""
+    objeto = objeto_de(exp, donde)
+    if objeto["origen"].get(campo, {}).get("via") in ("mano", "elegido"):
+        poner(exp, donde, campo, valor, doc, "texto")
+    elif valor:
+        escribir_a_mano(exp, donde, campo, valor)
+        objeto["origen"][campo] = {"doc": doc, "via": "texto"}
+
+
+def olvidar_porcentajes(exp: dict) -> None:
+    """Si se saben las acciones de todos, no hay que elegir entre los porcentajes redondeados de dos documentos: ninguno se usa."""
+    socios = {s["id"] for s in accionistas(exp)}
+    if socios and all((socio_por_id(exp, i)["acciones"] or 0) > 0 for i in socios):
+        exp["conflictos"] = [c for c in exp["conflictos"] if not (c["campo"] == "porcentaje" and c["donde"] in socios)]
 
 
 def anotar_envio(exp: dict, envio: dict) -> None:

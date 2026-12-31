@@ -1,6 +1,7 @@
 """Lectura de documentos con texto (SUNAT) y del Excel FV 3800. Aquí no interviene la IA."""
 from __future__ import annotations
 
+import csv
 import hashlib
 import io
 import re
@@ -24,7 +25,7 @@ NOMBRES_TIPO = {
     "escritura": "Escritura o testimonio", "matricula": "Matrícula de acciones o transferencia",
     "formato_bf": "Formato del beneficiario final", "utilitario": "Utilitario de SUNAT sin llenar",
     "archivo_sunat": "Archivo ya generado para SUNAT", "sin_uso": "No se usa en esta declaración", "escaneo": "Escaneo o foto",
-    "nota": "Mensaje del cliente", "acta_matrimonio": "Acta de matrimonio",
+    "nota": "Mensaje del cliente", "tabla_socios": "Hoja de socios y acciones", "acta_matrimonio": "Acta de matrimonio",
 }
 
 IMAGENES = (".jpg", ".jpeg", ".png", ".webp")
@@ -86,7 +87,11 @@ def reconocer(nombre: str, datos: bytes) -> str:
     if n.endswith(".txt"):
         return "errores_3800" if "errores" in n else "sin_uso" if n.startswith("leeme") else "nota"
     if n.endswith((".xlsm", ".xlsx")):
-        return "excel_3800" if "fv3800" in n or es_excel_3800(datos) else "sin_uso"
+        if "fv3800utilitario" in n or es_excel_3800(datos):
+            return "excel_3800"
+        return "sin_uso" if n.startswith("fv3800") else "tabla_socios"  # lo primero, el Excel de la cadena de titularidad
+    if n.endswith((".ods", ".csv")):
+        return "tabla_socios"
     if n.endswith(".zip"):
         return "utilitario" if es_utilitario(datos) else "sin_uso"
     if n.endswith(IMAGENES):
@@ -112,6 +117,119 @@ def reconocer(nombre: str, datos: bytes) -> str:
     if "REGISTRO DE PERSONAS JURIDICAS" in t or "ESCRITURA PUBLICA" in t or "MATRICULA DE ACCIONES" in t:
         return "escaneo"  # tiene texto, pero hay que interpretarlo: lo lee Claude
     return "sin_uso"
+
+
+# ── Hoja de cálculo con los socios, hecha por el equipo ───────────────────────
+MAX_FILAS, MAX_COLUMNAS = 400, 60
+_DE_LA_FICHA = re.compile(r"FICHA|SUNAT|RUC|ANTERIOR|ERRAD|INCORRECT")  # «porcentaje según Ficha RUC»: es lo que se está corrigiendo
+_NO_ES_SOCIO = re.compile(r"^(SUB ?)?TOTAL|^DIFERENCIA|^SUMA|^NOTA|^CAPITAL")
+
+
+def _hojas_de_calculo(nombre: str, datos: bytes) -> list[list[list[str]]]:
+    """Cada hoja como filas de textos. Lee .ods, .xlsx, .xlsm y .csv; de las fórmulas, su resultado."""
+    n = nombre.lower()
+    if n.endswith(".csv"):
+        t = texto_plano(datos)
+        return [[f[:MAX_COLUMNAS] for f in csv.reader(io.StringIO(t), delimiter=max(";,\t", key=t.count))][:MAX_FILAS]]
+    z = zipfile.ZipFile(io.BytesIO(datos))
+    if n.endswith(".ods"):
+        return [_filas_ods(h) for h in ET.fromstring(z.read("content.xml")).iter(_T + "table")]
+    textos = []
+    if "xl/sharedStrings.xml" in z.namelist():
+        textos = ["".join(t.text or "" for t in si.iter(N + "t")) for si in ET.fromstring(z.read("xl/sharedStrings.xml")).findall(N + "si")]
+    hojas = []
+    for ruta in _hojas(z).values():
+        filas = [[""] * MAX_COLUMNAS for _ in range(MAX_FILAS)]
+        for celda, valor in _celdas(z, ruta, textos, MAX_FILAS).items():
+            letras, fila = re.fullmatch(r"([A-Z]+)(\d+)", celda).groups()
+            columna = 0
+            for x in letras:
+                columna = columna * 26 + ord(x) - 64
+            if columna <= MAX_COLUMNAS:
+                filas[int(fila) - 1][columna - 1] = valor
+        hojas.append(filas)
+    return hojas
+
+
+_T, _O, _X = (f"{{urn:oasis:names:tc:opendocument:xmlns:{x}:1.0}}" for x in ("table", "office", "text"))
+
+
+def _filas_ods(hoja) -> list[list[str]]:
+    filas = []
+    for f in hoja.iter(_T + "table-row"):
+        fila = []
+        for c in f:
+            if c.tag not in (_T + "table-cell", _T + "covered-table-cell"):
+                continue
+            valor = c.get(_O + "value") or " ".join("".join(p.itertext()) for p in c.iter(_X + "p")).strip()
+            fila += [valor] * min(int(c.get(_T + "number-columns-repeated", 1)), MAX_COLUMNAS - len(fila))
+        filas += [fila + [""] * (MAX_COLUMNAS - len(fila))] * min(int(f.get(_T + "number-rows-repeated", 1)), MAX_FILAS - len(filas))
+    return filas
+
+
+def _columnas(fila: list[str]) -> dict[str, int]:
+    """Qué hay en cada columna, por su título. El porcentaje que se copió de la Ficha RUC no cuenta."""
+    c: dict[str, int] = {}
+    for i, titulo in enumerate(plano(x) for x in fila):
+        if not titulo or len(titulo) > 60:
+            continue
+        if re.search(r"VALOR NOMINAL|V\.? ?N\.?$", titulo):
+            c.setdefault("valor_nominal", i)
+        elif re.search(r"PORCENTAJE|%|PARTICIPACION$", titulo):
+            if not _DE_LA_FICHA.search(titulo):
+                c.setdefault("porcentaje", i)
+        elif re.search(r"ACCIONES|PARTICIPACIONES|DERECHOS", titulo) and "TIPO" not in titulo and not _DE_LA_FICHA.search(titulo):
+            c.setdefault("acciones", i)
+        elif re.search(r"\bDNI\b|DOCUMENTO|N.? ?DOC", titulo):
+            c.setdefault("num_doc", i)
+        elif re.search(r"SOCIO|ACCIONISTA|NOMBRE|TITULAR|PARTICIPACIONISTA", titulo):
+            c.setdefault("nombres", i)
+    return c
+
+
+def leer_tabla(nombre: str, datos: bytes) -> dict:
+    """Busca una tabla con una columna de socios y otra de acciones o porcentaje."""
+    nada = {"tipo": "sin_uso", "via": "", "avisos": []}
+    try:
+        hojas = _hojas_de_calculo(nombre, datos)
+    except (zipfile.BadZipFile, KeyError, ET.ParseError, csv.Error):
+        return nada
+    for filas in hojas:
+        for i, fila in enumerate(filas):
+            c = _columnas(fila)
+            if "nombres" in c and ("acciones" in c or "porcentaje" in c):
+                if socios := _filas_de_socios(filas[i + 1:], c):
+                    return _tabla_leida(socios, filas[i + 1:], c)
+    return nada
+
+
+def _filas_de_socios(filas: list[list[str]], c: dict[str, int]) -> list[dict]:
+    socios = []
+    for f in filas:
+        quien = f[c["nombres"]].strip()
+        acciones, parte = (_monto(f[c[k]]) if k in c else None for k in ("acciones", "porcentaje"))
+        if _NO_ES_SOCIO.search(plano(quien)) or not quien and socios:
+            break
+        if quien and (acciones or parte):
+            num = re.sub(r"\D", "", f[c["num_doc"]].removesuffix(".0")) if "num_doc" in c else ""
+            socios.append({"nombres": plano(quien), "num_doc": num.zfill(8) if 6 <= len(num) <= 8 else num, "acciones": acciones, "porcentaje": parte,
+                           "valor_nominal": _monto(f[c["valor_nominal"]]) if "valor_nominal" in c else None})
+    return socios
+
+
+def _tabla_leida(socios: list[dict], filas: list[list[str]], c: dict[str, int]) -> dict:
+    avisos = []
+    if con_acciones := all(s["acciones"] for s in socios):
+        total = next((_monto(f[c["acciones"]]) for f in filas if plano(f[c["nombres"]]).startswith("TOTAL")), None)
+        suma = sum(s["acciones"] for s in socios)
+        if total and abs(total - suma) > 0.001:
+            avisos.append(f"En la hoja, el total dice {total:,.0f} acciones y los socios suman {suma:,.0f}. Revísala.")
+    elif 0.99 < sum(s["porcentaje"] or 0 for s in socios) < 1.01:  # Excel guarda 66.67% como 0.6667
+        for s in socios:
+            s["porcentaje"] = (s["porcentaje"] or 0) * 100
+    for s in socios:
+        s["porcentaje"] = None if con_acciones or not s["porcentaje"] else round(s["porcentaje"], 3)
+    return {"tipo": "tabla_socios", "via": "texto", "avisos": avisos, "tabla": socios}
 
 
 # ── Mensajes del cliente en texto ─────────────────────────────────────────────
@@ -674,6 +792,8 @@ def leer(nombre: str, datos: bytes) -> dict:
     tipo = reconocer(nombre, datos)
     if tipo == "nota":
         return leer_nota(nombre, datos)
+    if tipo == "tabla_socios":
+        return leer_tabla(nombre, datos)
     if tipo == "archivo_sunat":
         return leer_archivo_sunat(nombre)
     if tipo in LECTORES:

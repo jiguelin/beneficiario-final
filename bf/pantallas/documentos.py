@@ -10,7 +10,7 @@ from ..modelo import (anotar_dueno_suelto, anotar_pareja, anotar_socio_suelto, c
 from ..validaciones import pendientes
 from . import pedir
 
-TIPOS_ARCHIVO = ["pdf", "zip", "jpg", "jpeg", "png", "webp", "xlsm", "xlsx", "txt"]
+TIPOS_ARCHIVO = ["pdf", "zip", "jpg", "jpeg", "png", "webp", "xlsm", "xlsx", "ods", "csv", "txt"]
 
 
 def hay_claude() -> bool:

@@ -25,7 +25,7 @@ ESTILO = """
 [data-testid="stFileUploaderDropzone"] button [data-testid="stMarkdownContainer"] p::after {content: "Elegir archivos"; font-size: .9rem}
 [data-testid="stFileUploaderDropzoneInstructions"] span {font-size: 0}
 [data-testid="stFileUploaderDropzoneInstructions"] span::after {content: "Hasta 200 MB por archivo"; font-size: .85rem}
-.st-key-subir [data-testid="stFileUploaderDropzoneInstructions"] span::after {content: "PDF, fotos, Excel, ZIP o texto. Hasta 200 MB por archivo"}
+.st-key-subir [data-testid="stFileUploaderDropzoneInstructions"] span::after {content: "PDF, fotos, Excel, hojas de cálculo, ZIP o texto. Hasta 200 MB por archivo"}
 @media (max-width: 640px) {
   .block-container {padding-top: 4.4rem}
   [data-testid="stColumn"]:has(.st-key-panel) {order: -1}

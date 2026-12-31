@@ -282,15 +282,16 @@ def _capital(h: Hallazgos, exp: dict, porcentajes: dict) -> None:
     total = sum(p or 0 for p in porcentajes.values())
     if con_acciones:
         leidos = [s.get("porcentaje") for s in socios]
-        incompleto = all(leidos) and sum(leidos) < 99.9
+        del_excel = any(s["origen"].get("porcentaje", {}).get("via") == "excel" for s in socios)
+        incompleto = del_excel and all(leidos) and sum(leidos) < 99.9
         if incompleto:  # el Excel anterior solo trae a quienes se declararon
             h.revisar("socios", f"Los porcentajes de los documentos suman {fmt(sum(leidos))}%: falta un socio que no se declaró por tener menos de 10%. "
                                 "Agrégalo, o los porcentajes que calcula la app saldrán más altos.")
         for s in socios:
             leido = s.get("porcentaje")
             if not incompleto and leido and abs(leido - porcentajes[s["id"]]) > 0.0005:
-                h.nota(s["id"], f"{nombre_corto(exp, s)}: el documento dice {fmt(leido)}% y con las acciones sale {fmt(porcentajes[s['id']])}%. "
-                                "La app usa el que sale de las acciones.")
+                h.nota(s["id"], f"{nombre_corto(exp, s)}: {s['origen'].get('porcentaje', {}).get('doc') or 'el documento'} dice {fmt(leido)}% y con las acciones sale "
+                                f"{fmt(porcentajes[s['id']])}%. La app usa el que sale de las acciones.")
         capital = sum(s["acciones"] * (s.get("valor_nominal") or 0) for s in socios)
         if 0 < capital < CAPITAL_BAJO:
             h.revisar("socios", f"Las acciones suman un capital de S/ {capital:,.2f}. Parece muy bajo: revisa el número de acciones y el valor nominal.", "acciones")
@@ -298,7 +299,8 @@ def _capital(h: Hallazgos, exp: dict, porcentajes: dict) -> None:
             if c["valor"] and abs(c["valor"] - capital) > max(1, c["valor"] * 0.001):
                 h.revisar("socios", f"Las acciones suman S/ {capital:,.2f} y el capital en {c['doc']} es S/ {c['valor']:,.2f}.", "acciones")
     elif total and abs(total - 100) > 0.01 and all(porcentajes[s["id"]] for s in socios):
-        h.falta("socios", f"Los porcentajes suman {fmt(total)}%, no 100%.")
+        h.falta("socios", f"Los porcentajes suman {fmt(total)}%, no 100%. En la Ficha RUC suelen estar redondeados o sin actualizar: escribe las acciones de cada socio, "
+                          "o sube la escritura o una hoja de cálculo con sus acciones.")
 
 
 def _empresa(h: Hallazgos, exp: dict) -> None:

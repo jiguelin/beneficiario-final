@@ -6,11 +6,11 @@ from collections.abc import Callable
 from datetime import date
 
 from . import lectores
-from .modelo import anotar_buen_contribuyente, empresa_socia_de, fusionar, iguales
+from .modelo import anotar_buen_contribuyente, empresa_socia_de, fusionar, iguales, olvidar_porcentajes
 
 # Primero los documentos con los datos más completos y vigentes. La copia literal va al final: muestra a los fundadores.
 PRIORIDAD = ["excel_3800", "ficha_ruc", "matricula", "reporte", "fv710", "fv621", "envio_3800", "archivo_sunat", "formato_bf",
-             "dni", "acta_matrimonio", "nota", "copia_literal", "escritura"]
+             "dni", "acta_matrimonio", "nota", "copia_literal", "escritura", "tabla_socios"]
 SIN_DATOS = ("sin_uso", "utilitario")
 
 
@@ -76,6 +76,7 @@ def repartir(leidos: list[dict], ruc_abierto: str = "", hay_abierto: bool = Fals
 def aplicar(exp: dict, leidos: list[dict]) -> list[dict]:
     """Mezcla los documentos en el expediente, por prioridad. Devuelve lo que se anotó de cada uno."""
     orden = lambda x: PRIORIDAD.index(x["lectura"]["tipo"]) if x["lectura"]["tipo"] in PRIORIDAD else len(PRIORIDAD)
+    exp["documentos"] = [d for d in exp["documentos"] if d["tipo"] != "tabla_socios" or d["tomado"]]  # la que no se pudo usar se vuelve a intentar
     conocidos = {d["huella"] for d in exp["documentos"]}
     anotados = []
     for x in sorted(leidos, key=orden):
@@ -92,6 +93,7 @@ def aplicar(exp: dict, leidos: list[dict]) -> list[dict]:
         exp["documentos"].append(entrada)
         conocidos.add(x["huella"])
         anotados.append(entrada)
+    olvidar_porcentajes(exp)
     return anotados
 
 
