@@ -19,6 +19,7 @@ COLUMNAS = ["C", "D", "E", "F", "G", "H", "I", "J", "K", "L", "M", "N", "O", "P"
             "Y", "Z", "AA", "AB", "AC", "AD", "AE", "AF"]
 PRIMERA_FILA = 8
 GRIS = "64"  # estilo de las celdas que el Excel de SUNAT bloquea
+BLANCO = "30"  # celda de texto habilitada
 HOJA_GENERAL, HOJA_BF, TEXTOS = "xl/worksheets/sheet1.xml", "xl/worksheets/sheet2.xml", "xl/sharedStrings.xml"
 
 
@@ -140,7 +141,9 @@ def llenar(xlsm: bytes, general: dict, filas: list[dict]) -> bytes:
                          "F21": general["correo"]}.items():
         hoja1 = _poner(hoja1, celda, valor, textos)
     if rectifica == 1:
-        hoja1 = _poner(hoja1, "F24", general["orden_anterior"], textos)
+        # como al elegir «Sí» en la lista: si la celda sigue en gris, la macro borra el número antes de generar los archivos
+        hoja1 = _poner(hoja1, "D24", "H", textos)
+        hoja1 = _poner(hoja1, "F24", general["orden_anterior"], textos, BLANCO)
 
     # la hoja BENEFICIARIOS pesa más de 200 MB abierta: se cambia el comienzo y el resto se copia por partes
     origen = entrada.open(HOJA_BF)
@@ -197,6 +200,8 @@ def comprobar(xlsm: bytes, general: dict, filas: list[dict]) -> None:
     anio, mes = partes(general["periodo"])
     esperado = {"F12": general["ruc"], "D13": str(anio - 2018), "G13": str(mes), "F18": _limpio(general["razon_social"]),
                 "F20": general["celular"], "F21": _limpio(general["correo"]), "D22": "1" if general.get("complementarios") else "2", "D23": "1" if general.get("rectifica") else "2"}
+    if general.get("rectifica"):
+        esperado |= {"D24": "H", "F24": general["orden_anterior"]}
     malas = [k for k, v in esperado.items() if g.get(k, "") != v]
     for i, fila in enumerate(filas):
         gris = apagadas(fila)

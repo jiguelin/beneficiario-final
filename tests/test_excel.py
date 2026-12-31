@@ -3,6 +3,7 @@ import io
 import re
 import zipfile
 
+import openpyxl
 import pytest
 
 from bf import excel_sunat as X
@@ -59,6 +60,20 @@ def test_rectificatoria_lleva_orden_anterior(exp, hoy):
     listo = paquete.excel_lleno(exp, que_me_toca(exp, hoy))
     hoja = zipfile.ZipFile(io.BytesIO(listo)).read(X.HOJA_GENERAL).decode()
     assert re.search(r'<c r="D23"[^>]*><v>1</v>', hoja)
+    # la macro de SUNAT borra F24 si sigue en plomo: tiene que ir en blanco y habilitada
+    general = openpyxl.load_workbook(io.BytesIO(listo), read_only=True)["DATOS GENERALES"]
+    assert general["F24"].value == "123456" and general["D24"].value == "H"
+    assert general["F24"].fill.fgColor.rgb != "FFC0C0C0" and general["F24"].number_format == "@"
+
+
+def test_ningun_dato_queda_en_una_celda_ploma(exp, hoy):
+    exp.update(situacion="error", periodo_anterior="2026/09", orden_anterior="123456")
+    exp["socios"][1].update(es_residente=False, tipo_doc="09", num_doc="X-1234567", pais_residencia="CL", nacionalidad="CL")
+    libro = openpyxl.load_workbook(io.BytesIO(paquete.excel_lleno(exp, que_me_toca(exp, hoy))), read_only=True)
+    zonas = [("DATOS GENERALES", "F12:F13"), ("DATOS GENERALES", "F18:F18"), ("DATOS GENERALES", "F20:F24"), ("BENEFICIARIOS", f"C8:AF{7 + len(filas(exp))}")]
+    malas = [c.coordinate for hoja, zona in zonas for fila in libro[hoja][zona] for c in fila
+             if c.value not in (None, "") and c.fill.fgColor.rgb == "FFC0C0C0"]
+    assert not malas
 
 
 def test_no_residente(exp, hoy):
