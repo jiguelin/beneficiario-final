@@ -48,6 +48,13 @@ class Almacen:
         # una conexión corta por operación: Neon se duerme y las conexiones largas se cortan
         return psycopg.connect(self.url, row_factory=dict_row, connect_timeout=15)
 
+    def responde(self) -> bool:
+        try:
+            with self._conexion() as c:
+                return bool(c.execute("select 1").fetchone())
+        except psycopg.Error:
+            return False
+
     def todos(self) -> list[dict]:
         with self._conexion() as c:
             filas = c.execute("select id, version, datos, actualizado, actualizado_por from bf_expedientes "

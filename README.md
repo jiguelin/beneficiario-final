@@ -34,6 +34,7 @@ Las tablas de la base se crean solas la primera vez. Si cambias `requirements.tx
 | `bf/excel_cadena.py` | Llena el segundo Excel de SUNAT, el de la cadena de titularidad |
 | `bf/impresos.py`, `bf/paquete.py` | PDF para firmar, hoja de sustento y ZIP final |
 | `bf/almacen.py` | Neon, memoria de la sesión y respaldo |
+| `bf/version.py` | Versión y fecha que salen en la barra lateral. Se cambian en cada actualización |
 | `datos/parametros.json` | UIT, feriados, cronogramas y tramos |
 | `datos/catalogos.json` | Códigos de la hoja PARÁMETROS del Excel oficial |
 | `plantilla/` | Utilitario oficial de SUNAT, sin cambios, y su Excel de la cadena de titularidad, sin los datos de ejemplo |

@@ -37,6 +37,21 @@ def hay_base() -> bool:
     return bool(secreto("DATABASE_URL"))
 
 
+@st.cache_data(ttl=60, show_spinner=False)
+def _responde(url: str) -> bool:
+    return Almacen(url).responde()
+
+
+def conectado() -> bool:
+    """¿Neon responde? Se pregunta a lo más una vez por minuto, y de nuevo enseguida si falló."""
+    if not hay_base():
+        return False
+    bien = _responde(secreto("DATABASE_URL"))
+    if not bien:
+        _responde.clear()
+    return bien
+
+
 def almacen() -> Almacen | Memoria:
     if hay_base():
         url = secreto("DATABASE_URL")

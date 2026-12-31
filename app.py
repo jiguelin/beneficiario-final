@@ -9,6 +9,7 @@ from bf import sesion, ui
 from bf.modelo import al_dia, titulo
 from bf.pantallas import archivos, documentos, empresas, revision, toca
 from bf.reglas import corta
+from bf.version import FECHA, VERSION
 from bf.validaciones import ESTADOS, estado, pendientes
 
 st.set_page_config(page_title="Beneficiario final", page_icon=":material/account_balance:", layout="wide")
@@ -50,6 +51,12 @@ def entrar() -> bool:
 
 if not entrar():
     st.stop()
+if sesion.hay_base() and not sesion.conectado():
+    ui.cabeza("Beneficiario final", "Declaración FV 3800 de SUNAT")
+    st.error("No hay conexión con Neon, la base de datos. Tus empresas guardadas siguen ahí. Si estabas escribiendo, no cierres esta pestaña: vuelve a intentar en un minuto.")
+    st.button("Volver a intentar", icon=":material/refresh:", type="primary")
+    st.caption(f"Versión {VERSION}, {FECHA}")
+    st.stop()
 if (abierta := sesion.exp()) and "datos_sueltos" not in abierta:
     al_dia(abierta)  # la app se actualizó mientras esta empresa estaba abierta
 
@@ -79,6 +86,9 @@ def barra() -> None:
             sesion.cerrar()
             st.session_state.clear()
             st.rerun()
+        if sesion.hay_base():
+            st.markdown(":green-badge[:material/database: Conectado a Neon]")
+        st.caption(f"Versión {VERSION}, {FECHA}")
 
 
 def _guardado(exp: dict) -> None:

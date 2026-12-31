@@ -115,3 +115,11 @@ def test_memoria_no_comparte_objetos(exp):
     copia = m.uno(exp["id"])
     copia["empresa"]["ruc"] = "otro"
     assert m.uno(exp["id"])["empresa"]["ruc"] != "otro"
+
+
+def test_muestra_la_version_y_si_neon_responde(app, monkeypatch):
+    from bf.version import VERSION
+    assert any(VERSION in c.value for c in app.caption) and not any("Conectado a Neon" in m.value for m in app.markdown)
+    monkeypatch.setenv("DATABASE_URL", "postgresql://nadie@127.0.0.1:1/nada")
+    app.run()
+    assert not app.exception and "No hay conexión con Neon" in app.error[0].value and any(VERSION in c.value for c in app.caption)
