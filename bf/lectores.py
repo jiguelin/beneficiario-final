@@ -24,6 +24,7 @@ NOMBRES_TIPO = {
     "escritura": "Escritura o testimonio", "matricula": "Matrícula de acciones o transferencia",
     "formato_bf": "Formato del beneficiario final", "utilitario": "Utilitario de SUNAT sin llenar",
     "archivo_sunat": "Archivo ya generado para SUNAT", "sin_uso": "No se usa en esta declaración", "escaneo": "Escaneo o foto",
+    "nota": "Mensaje del cliente", "acta_matrimonio": "Acta de matrimonio",
 }
 
 IMAGENES = (".jpg", ".jpeg", ".png", ".webp")
@@ -83,7 +84,7 @@ def reconocer(nombre: str, datos: bytes) -> str:
     if re.match(r"fv3800_\d{6}_\d{11}_(ct|ge)_", n):
         return "archivo_sunat"
     if n.endswith(".txt"):
-        return "errores_3800" if "errores" in n else "sin_uso"
+        return "errores_3800" if "errores" in n else "sin_uso" if n.startswith("leeme") else "nota"
     if n.endswith((".xlsm", ".xlsx")):
         return "excel_3800" if "fv3800" in n or es_excel_3800(datos) else "sin_uso"
     if n.endswith(".zip"):
@@ -111,6 +112,56 @@ def reconocer(nombre: str, datos: bytes) -> str:
     if "REGISTRO DE PERSONAS JURIDICAS" in t or "ESCRITURA PUBLICA" in t or "MATRICULA DE ACCIONES" in t:
         return "escaneo"  # tiene texto, pero hay que interpretarlo: lo lee Claude
     return "sin_uso"
+
+
+# ── Mensajes del cliente en texto ─────────────────────────────────────────────
+MATRIMONIO = re.compile(r"MATRIMONI|CASAM|CASAR|CASAD|\bCASE\b|BODA|UNION DE HECHO|CONVIV")
+DATOS_PERSONALES = re.compile(r"@|\bDNI\b|DOCUMENTO|CORREO|MAIL|TELEF|CELULAR|DOMICILIO|DIRECCION|VIVO EN|NACI|SOLTER|DIVORCI|VIUD|CONYUG|ESPOS|GANANCIALES|"
+                              r"SEPARACION DE|PARENTESCO|HERMAN|PADRE|MADRE|HIJ[OA]|ACCIONES|\d{8}")
+_MESES = "ENERO FEBRERO MARZO ABRIL MAYO JUNIO JULIO AGOSTO SE[PT]T?IEMBRE OCTUBRE NOVIEMBRE DICIEMBRE".split()
+_FECHA = re.compile(r"\b(?P<d>\d{1,2})\s?[/.-]\s?(?P<m>\d{1,2})\s?[/.-]\s?(?P<a>\d{4}|\d{2})\b|"
+                    r"\b(?P<d2>\d{1,2})\s+(?:DE\s+)?(?P<mes>" + "|".join(_MESES) + r")\s+(?:DEL?\s+)?(?:ANO\s+)?(?P<a2>\d{4})\b")
+
+
+def texto_plano(datos: bytes) -> str:
+    """Un .txt puede venir del Bloc de notas, del celular o copiado de WhatsApp."""
+    if datos[:2] in (b"\xff\xfe", b"\xfe\xff"):
+        return datos.decode("utf-16", errors="replace")
+    try:
+        return datos.decode("utf-8-sig")
+    except UnicodeDecodeError:
+        return datos.decode("cp1252", errors="replace")
+
+
+def _fechas(t: str) -> list[date]:
+    lista = []
+    for m in _FECHA.finditer(t):
+        anio = int(m["a"] or m["a2"])
+        if anio < 100:
+            anio += 2000 if anio <= date.today().year % 100 else 1900
+        mes = int(m["m"]) if m["m"] else next(i for i, n in enumerate(_MESES, 1) if re.fullmatch(n, m["mes"]))
+        try:
+            lista.append(date(anio, mes, int(m["d"] or m["d2"])))
+        except ValueError:
+            continue
+    return lista
+
+
+def leer_nota(nombre: str, datos: bytes) -> dict:
+    """Un mensaje del cliente. La fecha de matrimonio se lee sin IA; si el mensaje trae más datos, lo lee Claude."""
+    texto = texto_plano(datos)
+    t, titulo = plano(texto), plano(re.sub(r"[_\-.]", " ", nombre.rpartition(".")[0]))
+    basica, sobre = {}, f"{titulo} {t}"
+    fechas = [f for f in _fechas(t) if date(1930, 1, 1) <= f <= date.today()]
+    if MATRIMONIO.search(sobre) and len(fechas) == 1 and not re.search("DIVORCI|VIUD|SEPARACION|SEPARAD", t):
+        basica = {"tipo": "nota", "via": "texto", "avisos": [], "datos": {
+            "datos": {"regimen_desde": fechas[0].isoformat()}, "union": "UNION DE HECHO" in sobre or "CONVIV" in sobre, "menciona": t[:2000]}}
+    resto = _FECHA.sub(" ", t)
+    if basica and not DATOS_PERSONALES.search(resto) and not re.search(r"\d", resto):
+        return basica
+    if basica or MATRIMONIO.search(sobre) or DATOS_PERSONALES.search(t):
+        return {"tipo": "escaneo", "via": "", "avisos": [], "basica": basica}
+    return {"tipo": "sin_uso", "via": "", "avisos": []}
 
 
 # ── Utilidades de lectura ─────────────────────────────────────────────────────
@@ -621,6 +672,8 @@ def leer_archivo_sunat(nombre: str) -> dict:
 def leer(nombre: str, datos: bytes) -> dict:
     """Reconoce y lee un archivo. Si es escaneo o foto, lo deja marcado para Claude."""
     tipo = reconocer(nombre, datos)
+    if tipo == "nota":
+        return leer_nota(nombre, datos)
     if tipo == "archivo_sunat":
         return leer_archivo_sunat(nombre)
     if tipo in LECTORES:

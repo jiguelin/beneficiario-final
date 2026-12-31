@@ -7,7 +7,7 @@ import zipfile
 import streamlit as st
 
 from .. import impresos, paquete, sesion, ui
-from ..modelo import analizar, anotar_envio, cambios, datos_socio, es_simplificado, foto, titulo
+from ..modelo import analizar, anotar_envio, cambios, datos_socio, desde_regimen, es_simplificado, foto, nombre_corto, titulo
 from ..reglas import corta, que_me_toca
 from ..validaciones import alertas_sin_revisar, bloqueos, clave_hallazgo, en_palabras, presentada
 
@@ -49,9 +49,9 @@ def _formatos(exp: dict) -> None:
     fecha = "No se sube a SUNAT." if es_simplificado(exp) else "Esa fecha va en la declaración."
     fuera = " o, si está fuera del Perú, en el consulado peruano," if any(not datos_socio(exp, s)["es_residente"] for s in declara) else ""
     st.write(f"Cada beneficiario firma el suyo ante notario{fuera} y lo entrega a la empresa. {fecha} Lo que falte sale en blanco para llenarlo a mano.")
-    if any(s["estado_civil"] in ("02", "05") for s in declara):
-        st.caption("Quien es casado o conviviente escribe a mano desde cuándo rige su régimen, en «Desde». Con sociedad de gananciales, normalmente es la fecha del matrimonio. "
-                   "Solo va en este formato: SUNAT no la pide en la declaración.")
+    if sin_fecha := [nombre_corto(exp, s) for s in declara if s["estado_civil"] in ("02", "05") and not desde_regimen(exp, s)]:
+        st.caption(ui.md(f"Sin fecha de matrimonio o de unión de hecho: {', '.join(sin_fecha)}. Si te la dieron, súbela en «Documentos» o escríbela en «Revisión». "
+                         "Si no, la escriben a mano en «Desde» antes de firmar. Solo va en este formato: SUNAT no la pide en la declaración."))
     salida = io.BytesIO()
     with zipfile.ZipFile(salida, "w", zipfile.ZIP_DEFLATED) as z:
         for s in declara:

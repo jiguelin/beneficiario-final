@@ -6,7 +6,7 @@ import unicodedata
 import uuid
 
 from .parametros import CATALOGOS
-from .reglas import a_fecha, porcentajes
+from .reglas import a_fecha, corta, porcentajes
 
 ETIQUETAS = {
     "ruc": "RUC", "razon_social": "Razón social", "tipo": "Tipo de empresa", "celular": "Celular", "correo": "Correo",
@@ -14,7 +14,7 @@ ETIQUETAS = {
     "tipo_doc": "Tipo de documento", "num_doc": "Número de documento", "nombres": "Nombres y apellidos",
     "nacimiento": "Nacimiento", "nacionalidad": "Nacionalidad", "domicilio": "Domicilio",
     "relacion": "Relación con la empresa", "telefono": "Teléfono", "estado_civil": "Estado civil",
-    "conyuge": "Nombre del cónyuge", "doc_conyuge": "Documento del cónyuge", "regimen": "Régimen patrimonial",
+    "conyuge": "Nombre del cónyuge", "doc_conyuge": "Documento del cónyuge", "regimen": "Régimen patrimonial", "regimen_desde": "Régimen patrimonial desde",
     "acciones": "Acciones", "porcentaje": "Porcentaje", "valor_nominal": "Valor nominal",
     "tipo_acciones": "Tipo de acciones", "fecha_cierta": "Fecha cierta", "custodia": "Lugar de custodia",
     "fecha_formato": "Fecha del formato", "tipo_valor": "Tipo de valor", "es_residente": "Reside en Perú",
@@ -23,7 +23,7 @@ ETIQUETAS = {
 
 CAMPOS_PERSONA = ["es_residente", "tipo_doc", "num_doc", "nombres", "pais_residencia", "nacimiento", "nacionalidad",
                   "domicilio", "telefono", "correo"]
-CAMPOS_SOCIO = ["relacion", "estado_civil", "conyuge", "doc_conyuge", "regimen", "tipo_valor", "acciones", "porcentaje",
+CAMPOS_SOCIO = ["relacion", "estado_civil", "conyuge", "doc_conyuge", "regimen", "regimen_desde", "tipo_valor", "acciones", "porcentaje",
                 "valor_nominal", "tipo_acciones", "fecha_cierta", "custodia", "fecha_formato"]
 MINIMO = 10.0  # % del capital que convierte a alguien en beneficiario final por propiedad
 
@@ -37,7 +37,7 @@ def persona_vacia() -> dict:
 def socio_vacio() -> dict:
     s = persona_vacia()
     s.update(id=uuid.uuid4().hex[:6], es_rep=False, es_empresa=False, estado_civil="", conyuge="", doc_conyuge="",
-             regimen="", tipo_valor="01", acciones=None, porcentaje=None, valor_nominal=1.0,
+             regimen="", regimen_desde="", tipo_valor="01", acciones=None, porcentaje=None, valor_nominal=1.0,
              tipo_acciones="CON DERECHO A VOTO", fecha_cierta="", custodia="PE", fecha_formato="", parientes=[], fuentes=[],
              sin_acciones=False, pareja={}, detras=False, duenos=[], pais_origen="")
     return s
@@ -52,7 +52,7 @@ def nuevo() -> dict:
         "ingresos_2024": {"fv710": {}, "fv621": {}, "reporte": {}, "rer": 0.0, "manual": None},
         "fecha_cambio": "", "fecha_comunicacion": "", "periodo_anterior": "", "orden_anterior": "", "base_orden": "",
         "periodo_manual": "", "motivo_manual": "",
-        "representante": persona_vacia(), "socios": [], "capitales": [], "nombres_vistos": {}, "personas_sueltas": [],
+        "representante": persona_vacia(), "socios": [], "capitales": [], "nombres_vistos": {}, "personas_sueltas": [], "datos_sueltos": [],
         "documentos": [], "conflictos": [], "historial": [], "declarado_antes": None, "revisados": [], "generados": [], "ingresos_anio": {},
     }
 
@@ -393,12 +393,16 @@ def agregar_socio(exp: dict, es_empresa: bool = False) -> dict:
 
 def reacomodar(exp: dict) -> bool:
     """Después de escribir un documento o un nombre a mano: une al socio con el representante y usa los DNI que estaban sueltos."""
-    antes = (sum(s["es_rep"] for s in exp["socios"]), len(exp["personas_sueltas"]))
+    cuenta = lambda: (sum(s["es_rep"] for s in exp["socios"]), len(exp["personas_sueltas"]), len(exp["datos_sueltos"]))
+    antes = cuenta()
     vincular_representante(exp)
     sueltas, exp["personas_sueltas"] = exp["personas_sueltas"], []
     for p in sueltas:
         _acomodar_persona(exp, p, p["doc"], p["via"])
-    return antes != (sum(s["es_rep"] for s in exp["socios"]), len(exp["personas_sueltas"]))
+    datos, exp["datos_sueltos"] = exp["datos_sueltos"], []
+    for d in datos:
+        _anotar_en(exp, d, acomodar_datos(exp, d))
+    return antes != cuenta()
 
 
 def anotar_nombre(exp: dict, num_doc: str, nombres: str, doc: str) -> None:
@@ -497,6 +501,8 @@ def fusionar(exp: dict, lectura: dict, doc: str) -> list[str]:
         tomado.append(_acomodar_persona(exp, p, doc, via))
     if rep or socios:
         reacomodar(exp)
+    if lectura.get("datos"):  # un mensaje que no dice de quién es: «nuestro matrimonio fue el…»
+        tomado.append(acomodar_datos(exp, {**lectura["datos"], "doc": doc, "via": via}))
 
     ingresos = lectura.get("ingresos_2024") or {}
     if ingresos.get("fv710"):
@@ -552,6 +558,7 @@ def _acomodar_persona(exp: dict, p: dict, doc: str, via: str) -> str:
         if num and s["doc_conyuge"] == num or nombres and s["conyuge"] and mismas_palabras(s["conyuge"], nombres):
             poner(exp, s["id"], "doc_conyuge", num, doc, via)
             poner(exp, s["id"], "conyuge", nombres, doc, via)
+            poner(exp, s["id"], "regimen_desde", p.get("regimen_desde"), doc, via)
             s["pareja"] = {k: v for k, v in p.items() if k in PROPIOS_DE_LA_PAREJA} | {"doc": doc, "via": via}
             return f"documento del cónyuge de {nombre_corto(exp, s)}"
     exp["personas_sueltas"] = [x for x in exp["personas_sueltas"] if x.get("num_doc") != num or not num]
@@ -655,11 +662,99 @@ def declarar_pareja(exp: dict, sid: str) -> dict:
     nueva.update(sin_acciones=True, relacion="", parientes=[{"socio": sid, "relacion": "08", "fila": True}])
     nueva["origen"].pop("relacion", None)
     suyos = {**{c: datos.get(c) for c in CAMPOS_PERSONA}, "num_doc": s["doc_conyuge"], "nombres": s["conyuge"], "estado_civil": s["estado_civil"],
-             "conyuge": titular["nombres"], "doc_conyuge": titular["num_doc"], "regimen": s["regimen"]}
+             "conyuge": titular["nombres"], "doc_conyuge": titular["num_doc"], "regimen": s["regimen"], "regimen_desde": s["regimen_desde"]}
     for campo, valor in suyos.items():
         leido = campo in CAMPOS_PERSONA and campo not in ("num_doc", "nombres")  # lo demás ya se confirmó en la ficha del socio
         poner(exp, nueva["id"], campo, valor, doc, via if leido else "texto")
     return nueva
+
+
+# ── Datos que llegan en un mensaje, sin decir de quién son ────────────────────
+def grupos_de_pareja(exp: dict) -> list[list[dict]]:
+    """Quienes se declaran, juntando en un mismo grupo a los que son pareja entre sí."""
+    grupos: list[list[dict]] = []
+    for a in analizar(exp):
+        s = a["socio"]
+        if a["califica"]:
+            suyo = next((g for g in grupos if any(_son_pareja(exp, s, x) for x in g)), None)
+            if suyo:
+                suyo.append(s)
+            else:
+                grupos.append([s])
+    return grupos
+
+
+def _son_pareja(exp: dict, s: dict, t: dict) -> bool:
+    a, b = (plano_doc(datos_socio(exp, x)["num_doc"]) for x in (s, t))
+    return bool(b and plano_doc(s["doc_conyuge"]) == b) or bool(a and plano_doc(t["doc_conyuge"]) == a) or \
+        any(p["socio"] == y["id"] and p["relacion"] == "08" for x, y in ((s, t), (t, s)) for p in x["parientes"])
+
+
+def desde_regimen(exp: dict, s: dict) -> str:
+    """Desde cuándo rige su régimen patrimonial. Si su pareja también está en el expediente, vale la fecha de cualquiera de los dos."""
+    return s["regimen_desde"] or next((t["regimen_desde"] for t in exp["socios"] if t is not s and t["regimen_desde"] and _son_pareja(exp, s, t)), "")
+
+
+def describir_datos(d: dict) -> str:
+    """«fecha de matrimonio 15/08/2012, teléfono 900000001»."""
+    nombre = {"regimen_desde": "fecha de la unión de hecho" if d.get("union") else "fecha de matrimonio"}
+    valor = lambda c, v: corta(v) if c in ("regimen_desde", "nacimiento") else CATALOGOS[c].get(v, v) if c in ("regimen", "estado_civil") else v
+    return ", ".join(f"{nombre.get(c, ETIQUETAS.get(c, c).lower())} {valor(c, v)}" for c, v in d["datos"].items())
+
+
+def solo_de_pareja(d: dict) -> bool:
+    return set(d["datos"]) <= {"regimen_desde", "regimen", "conyuge", "doc_conyuge"}
+
+
+def acomodar_datos(exp: dict, d: dict) -> str:
+    """Un dato de matrimonio se anota solo si no hay duda de qué pareja es. Lo demás se pregunta: queda en datos_sueltos."""
+    if solo_de_pareja(d) and (grupo := _pareja_del_mensaje(exp, d)):
+        return anotar_datos(exp, d, [s["id"] for s in grupo])
+    exp["datos_sueltos"].append(d)
+    return f"{describir_datos(d)}. Falta decir de quién es"
+
+
+def _pareja_del_mensaje(exp: dict, d: dict) -> list[dict] | None:
+    grupos, palabras = grupos_de_pareja(exp), set(re.findall(r"\w{3,}", plano(d.get("menciona"))))
+    nombrada = lambda s: any(len(palabras & set(re.findall(r"\w{3,}", plano(n)))) >= 2 for n in (datos_socio(exp, s)["nombres"], s["conyuge"]))
+    if len(con_nombre := [g for g in grupos if any(nombrada(s) for s in g)]) == 1:
+        return con_nombre[0]
+    casados = [g for g in grupos if any(s["estado_civil"] in CON_PAREJA for s in g)]
+    sin_saber = [g for g in grupos if all(not s["estado_civil"] for s in g)]
+    posibles = casados + sin_saber
+    return posibles[0] if len(posibles) == 1 else None
+
+
+def anotar_datos(exp: dict, d: dict, de: list[str], elegido: bool = False) -> str:
+    """Pone los datos en la ficha de cada uno. elegido: lo indicó una persona, no lo dedujo la app."""
+    for sid in de:
+        s = socio_por_id(exp, sid)
+        for campo, valor in d["datos"].items():
+            donde = "rep" if s and s["es_rep"] and campo in CAMPOS_PERSONA else sid
+            if len(de) > 1 and campo in ("conyuge", "doc_conyuge"):  # son pareja entre sí: cada uno tiene la suya
+                continue
+            if donde != "rep" or campo in CAMPOS_PERSONA:
+                poner(exp, donde, campo, valor, d["doc"], d["via"])
+        if s and d["datos"].get("regimen_desde") and s["estado_civil"] not in CON_PAREJA:  # si hay fecha, tiene pareja
+            civil = "05" if d.get("union") else "02"
+            if elegido:
+                escribir_a_mano(exp, sid, "estado_civil", civil)
+            else:
+                poner(exp, sid, "estado_civil", civil, d["doc"], "calculo")
+    return f"{describir_datos(d)}, de {' y '.join(nombre_de(exp, sid) for sid in de)}"
+
+
+def resolver_datos(exp: dict, indice: int, de: list[str]) -> str:
+    """Una persona indicó de quién son. Sin nadie, no van en esta declaración."""
+    d = exp["datos_sueltos"].pop(indice)
+    return _anotar_en(exp, d, anotar_datos(exp, d, de, elegido=True) if de else f"{describir_datos(d)}, que no va en esta declaración")
+
+
+def _anotar_en(exp: dict, d: dict, texto: str) -> str:
+    for x in exp["documentos"]:
+        if x["nombre"] == d["doc"]:
+            x["tomado"] = [texto if t.startswith(describir_datos(d)) else t for t in x["tomado"]]
+    return texto
 
 
 # ── Empresas socias: quién está detrás ────────────────────────────────────────

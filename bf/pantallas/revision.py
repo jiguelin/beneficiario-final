@@ -4,7 +4,7 @@ from __future__ import annotations
 import streamlit as st
 
 from .. import sesion, ui
-from ..modelo import (ETIQUETAS, FUERA_DE_LISTA, MINIMO, TIPOS_EMPRESA, accionistas, agregar_dueno, agregar_socio, analizar, cadena, declarar_pareja, escribir_a_mano, fmt,
+from ..modelo import (ETIQUETAS, FUERA_DE_LISTA, MINIMO, TIPOS_EMPRESA, accionistas, agregar_dueno, agregar_socio, analizar, cadena, declarar_pareja, desde_regimen, escribir_a_mano, fmt,
                       forma_de_presentar, lleva_cadena, marcar_pariente, nombre_corto, nombre_de, nombre_parentesco, nombre_valores, objeto_de, pareja_declarada,
                       pareja_es_socia, pueden_ser_duenos, quitar_dueno, quitar_socio, resolver, sin_resolver, socio_por_id, valores_por_cadena)
 from ..parametros import CATALOGOS, enlace
@@ -453,7 +453,15 @@ def _familia(exp: dict, s: dict, a: dict) -> None:
             st.markdown(f"- **Sociedad de Gananciales:** {ui.EXPLICA['gananciales']}\n- **Separación de Patrimonios:** {ui.EXPLICA['separacion']}\n"
                         f"- **Unión de Hecho:** {ui.EXPLICA['union']}")
             st.caption("Unión de Hecho no es para casados. Si es el caso, elige primero «Unión de Hecho» en Estado civil.")
-        ui.texto(s["id"], "conyuge", "Nombre de la pareja", "Solo para el formato que firma. El Excel no lo pide.")
+        x, y = st.columns([2, 1])
+        with x:
+            ui.texto(s["id"], "conyuge", "Nombre de la pareja", "Solo para el formato que firma. El Excel no lo pide.")
+        with y:
+            ui.fecha(s["id"], "regimen_desde", "Fecha de la unión de hecho" if s["estado_civil"] == "05" else "Fecha del matrimonio",
+                     "Solo para el formato que firma, en «Desde» del régimen patrimonial. Si no la tienes, sale en blanco para escribirla a mano. "
+                     "Con separación de patrimonios, pon desde cuándo rige.")
+        if not s["regimen_desde"] and (suya := desde_regimen(exp, s)):
+            st.caption(f"En su formato saldrá {corta(suya)}, la fecha que tiene su pareja.")
         if a["califica"] and s["doc_conyuge"]:
             _declarar_pareja(exp, s)
 

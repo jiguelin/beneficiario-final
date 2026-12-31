@@ -10,7 +10,7 @@ from .modelo import anotar_buen_contribuyente, empresa_socia_de, fusionar, igual
 
 # Primero los documentos con los datos más completos y vigentes. La copia literal va al final: muestra a los fundadores.
 PRIORIDAD = ["excel_3800", "ficha_ruc", "matricula", "reporte", "fv710", "fv621", "envio_3800", "archivo_sunat", "formato_bf",
-             "dni", "copia_literal", "escritura"]
+             "dni", "acta_matrimonio", "nota", "copia_literal", "escritura"]
 SIN_DATOS = ("sin_uso", "utilitario")
 
 
@@ -138,6 +138,13 @@ def escaneos(leidos: list[dict]) -> list[dict]:
     return [x for x in leidos if x["lectura"]["tipo"] == "escaneo"]
 
 
+def sin_leer(leido: dict, motivo: str) -> dict:
+    """Lo que no leyó Claude queda anotado con el motivo. De un mensaje se conserva la fecha de matrimonio, que se lee sin IA."""
+    if basica := leido["lectura"].get("basica"):
+        return {**leido, "lectura": {**basica, "avisos": [f"Solo se tomó la fecha de matrimonio. {motivo}"]}}
+    return {**leido, "lectura": {"tipo": "escaneo", "via": "", "avisos": [motivo]}}
+
+
 def con_claude(leidos: list[dict], leer_ia: Callable[[list[dict]], list[dict]], agrupar: Callable[[list[dict]], list[list[dict]]],
                avisar: Callable[[str], None] | None = None) -> list[dict]:
     """Reemplaza los escaneos por lo que leyó Claude. Si algo falla, el archivo queda anotado con el motivo."""
@@ -150,7 +157,7 @@ def con_claude(leidos: list[dict], leer_ia: Callable[[list[dict]], list[dict]], 
             lecturas = leer_ia(grupo)
         except Exception as e:
             motivo = str(e) if type(e).__name__ == "LecturaFallida" else "No se pudo leer. Escribe los datos a mano."
-            salida += [{**a, "lectura": {"tipo": "escaneo", "via": "", "avisos": [motivo]}} for a in grupo]
+            salida += [sin_leer(a, motivo) for a in grupo]
             continue
         vistos = set()
         for i, lectura in enumerate(lecturas):
@@ -158,8 +165,7 @@ def con_claude(leidos: list[dict], leer_ia: Callable[[list[dict]], list[dict]], 
             vistos.update(nombres)
             marca = "".join(a["huella"] for a in grupo if a["nombre"] in nombres) + str(i)
             salida.append({**base, "nombre": " + ".join(nombres), "huella": huella(marca.encode()), "lectura": lectura})
-        salida += [{**a, "lectura": {"tipo": "escaneo", "via": "", "avisos": ["Claude no reconoció datos en este archivo."]}}
-                   for a in grupo if a["nombre"] not in vistos]
+        salida += [sin_leer(a, "Claude no reconoció datos en este archivo.") for a in grupo if a["nombre"] not in vistos]
     return salida
 
 

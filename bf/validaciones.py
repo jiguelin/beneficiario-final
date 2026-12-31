@@ -192,6 +192,8 @@ def _socios(h: Hallazgos, exp: dict, periodo: str | None, hoy: date) -> None:
                 h.falta(s["id"], "El régimen no corresponde al estado civil: casado usa gananciales o separación; unión de hecho usa unión de hecho.", "regimen")
             if len(plano_doc(s["doc_conyuge"])) > 15:
                 h.falta(s["id"], "El documento del cónyuge lleva hasta 15 caracteres.", "doc_conyuge")
+        if (desde := a_fecha(s["regimen_desde"])) and desde > hoy:
+            h.revisar(s["id"], "La fecha del matrimonio o de la unión de hecho es posterior a hoy.", "regimen_desde")
         cierta, formato = a_fecha(s["fecha_cierta"]), a_fecha(s["fecha_formato"])
         if formato and formato > hoy:
             h.falta(s["id"], "La fecha del formato no puede ser posterior a hoy.", "fecha_formato")

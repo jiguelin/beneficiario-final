@@ -5,8 +5,8 @@ import streamlit as st
 
 from .. import carga, ia, sesion, ui
 from ..lectores import NOMBRES_TIPO
-from ..modelo import (anotar_dueno_suelto, anotar_pareja, anotar_socio_suelto, cambiar_representante, descartar_suelta, nombre_corto, nuevo, pareja_probable,
-                      plano_doc, posibles_parejas, titulo)
+from ..modelo import (anotar_dueno_suelto, anotar_pareja, anotar_socio_suelto, cambiar_representante, descartar_suelta, describir_datos, grupos_de_pareja,
+                      nombre_corto, nombre_de, nuevo, pareja_probable, plano_doc, posibles_parejas, resolver_datos, solo_de_pareja, titulo)
 from ..validaciones import pendientes
 from . import pedir
 
@@ -31,8 +31,8 @@ def _completar_escaneos(docs: list[dict], linea) -> list[dict]:
     if not carga.escaneos(docs):
         return docs
     if not hay_claude():
-        aviso = "Es un escaneo o una foto. Falta configurar la clave de Claude para leerlo; escribe los datos a mano."
-        return [{**d, "lectura": {**d["lectura"], "avisos": [aviso]}} if d["lectura"]["tipo"] == "escaneo" else d for d in docs]
+        aviso = "Falta configurar la clave de Claude para leer escaneos, fotos y mensajes; escribe los datos a mano."
+        return [carga.sin_leer(d, aviso) if d["lectura"]["tipo"] == "escaneo" else d for d in docs]
     return carga.con_claude(docs, _leer_ia, ia.grupos, lambda n: linea.write(ui.md(f"Claude está leyendo {n}…")))
 
 
@@ -170,6 +170,7 @@ def _sueltos(r: dict) -> None:
 def mostrar() -> None:
     exp = sesion.exp()
     subir(True, "Arrastra aquí los documentos de esta empresa, sueltos o en ZIP")
+    _pegar()
     mostrar_resultado()
     if not hay_claude():
         st.info("Los PDF de SUNAT se leen sin costo. Para leer DNI, copias literales y otros escaneos falta configurar la clave de Claude.", icon=":material/info:")
@@ -184,6 +185,7 @@ def mostrar() -> None:
         if aviso := st.session_state.pop("aviso_pareja", ""):
             st.success(ui.md(aviso), icon=":material/check_circle:")
         _quienes_son(exp)
+        _de_quien_son(exp)
         pedir.seccion(exp)
         st.subheader("Documentos leídos")
         _lista(exp)
@@ -222,6 +224,41 @@ def _quienes_son(exp: dict) -> None:
                 else:
                     descartar_suelta(exp, i)
                 _listo(f"Indicó quién es {quien}")
+
+
+def _pegar() -> None:
+    """Lo que el cliente contestó por WhatsApp o correo, sin tener que guardarlo como archivo."""
+    n = st.session_state.get("n_carga", 0)
+    with st.popover("Pegar un mensaje del cliente", icon=":material/content_paste:", key=f"pegar.{n}"):  # con otra clave se cierra al terminar
+        texto = st.text_area("Mensaje", key=f"pegado.{n}", height=160, max_chars=30_000, label_visibility="collapsed",
+                             placeholder="Pega aquí lo que te respondió. Por ejemplo: Nos casamos el 15/08/2012.")
+        if st.button("Leer mensaje", key=f"pegado.leer.{n}", type="primary"):
+            if texto.strip():
+                procesar([("Mensaje del cliente.txt", texto.encode())], True)
+                st.session_state.n_carga = n + 1
+                sesion.guardar()
+                st.rerun()
+            st.warning("Primero pega el mensaje.")
+
+
+def _de_quien_son(exp: dict) -> None:
+    """Datos de un mensaje que no dice de quién son: «nuestro matrimonio fue el…» cuando hay más de una pareja posible."""
+    for i, d in enumerate(exp["datos_sueltos"]):
+        k = f"datos.{exp['id']}.{st.session_state.vuelta}.{i}"
+        with st.container(border=True):
+            st.markdown(f":orange[:material/help:] **¿De quién es?** {ui.md(describir_datos(d))}")
+            if solo_de_pareja(d):
+                opciones = {tuple(s["id"] for s in g): " y ".join(nombre_corto(exp, s) for s in g)
+                            for g in grupos_de_pareja(exp) or [[s] for s in exp["socios"] if not s["es_empresa"]]}
+            else:
+                opciones = {("rep",): nombre_de(exp, "rep")} if not any(s["es_rep"] for s in exp["socios"]) else {}
+                opciones |= {(s["id"],): nombre_corto(exp, s) for s in exp["socios"] if not s["es_empresa"]}
+            opciones[()] = "No va en esta declaración"
+            a, b = st.columns([2.2, 1], vertical_alignment="bottom")
+            elegido = a.selectbox("El mensaje no lo dice, o hay más de una posibilidad", list(opciones), index=None, key=f"{k}.que", placeholder="Elegir",
+                                  format_func=opciones.get)
+            if b.button("Usar", key=f"{k}.usar", disabled=elegido is None, width="stretch"):
+                _listo(f"Indicó de quién es: {resolver_datos(exp, i, list(elegido))}")
 
 
 def _es_pareja(exp: dict, indice: int, quien: str, sid: str) -> None:

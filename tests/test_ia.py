@@ -11,7 +11,7 @@ from bf import carga, ia, modelo
 
 VACIA = dict(papel="OTRO", nombres="", apellidos="", tipo_documento="NO FIGURA", numero_documento="", fecha_nacimiento="", nacionalidad="",
              estado_civil="NO FIGURA", nombre_conyuge="", documento_conyuge="", domicilio="", correo="", telefono="", cargo="", acciones=0, porcentaje=0,
-             valor_nominal=0, fecha_cierta="", fecha_formato="", datos_dudosos=[], es_empresa=False)
+             valor_nominal=0, fecha_cierta="", fecha_formato="", datos_dudosos=[], es_empresa=False, regimen_patrimonial="NO FIGURA", fecha_matrimonio="")
 VACIO = dict(clase="OTRO", archivos=[1], razon_social="", ruc="", pais="", numero_tributario_extranjero="", domicilio_empresa="", capital=0, personas=[], cambios_posteriores=[], numero_orden="", periodo="",
              fecha_presentacion="", archivos_recibidos=[])
 

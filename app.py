@@ -50,7 +50,7 @@ def entrar() -> bool:
 
 if not entrar():
     st.stop()
-if (abierta := sesion.exp()) and any("duenos" not in s for s in abierta["socios"]):
+if (abierta := sesion.exp()) and "datos_sueltos" not in abierta:
     al_dia(abierta)  # la app se actualizó mientras esta empresa estaba abierta
 
 

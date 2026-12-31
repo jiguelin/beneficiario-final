@@ -42,7 +42,8 @@ def test_sin_clave_configurada_no_abre(monkeypatch):
 
 def test_empresa_abierta_cuando_se_actualiza_la_app(app, exp):
     for s in exp["socios"]:
-        s.pop("duenos"), s.pop("detras")
+        s.pop("duenos"), s.pop("detras"), s.pop("regimen_desde")
+    exp.pop("datos_sueltos")
     abrir(app, exp, "Revisión")
 
 

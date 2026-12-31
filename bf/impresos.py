@@ -12,7 +12,7 @@ from reportlab.lib.units import mm
 from reportlab.pdfgen.canvas import Canvas
 from reportlab.platypus import KeepTogether, PageBreak, Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle
 
-from .modelo import (analizar, cadena, cambios, datos_socio, fmt, forma_de_presentar, foto, lleva_cadena, nombre_corto,
+from .modelo import (analizar, cadena, cambios, datos_socio, desde_regimen, fmt, forma_de_presentar, foto, lleva_cadena, nombre_corto,
                      nombre_parentesco, pais_origen, pareja_declarada, pareja_es_socia, plano_doc, socio_por_id, titulo, tramos_a_declarar, valores_por_cadena)
 from .parametros import CATALOGOS, FUENTES
 from .reglas import ETIQUETA_SUMA, calcular_ingresos, corta, corte, estado_plazo, larga, nombre_periodo
@@ -136,8 +136,9 @@ def formato_bf(exp: dict, socio: dict) -> bytes:
             ["i) Cónyuge o pareja de unión de hecho", "No corresponde" if civil_sabido else dato(socio["conyuge"].upper())],
             ["j) Documento del cónyuge o pareja", "No corresponde" if civil_sabido else dato(socio["doc_conyuge"])],
             ["k) Régimen patrimonial", "No corresponde" if civil_sabido else P(marca([("01", "Sociedad de gananciales"), ("02", "Separación de patrimonios"), ("03", "Unión de hecho")], regimen) +
-                                        f"<br/>Desde: {'_' * 5} / {'_' * 5} / {'_' * 8}  " + ayuda({"01": "normalmente, la fecha del matrimonio", "02": "cuando empezó la separación",
-                                                                     "03": "cuando empezó la unión de hecho"}.get(regimen, "en gananciales, normalmente la del matrimonio")))],
+                                        (f"<br/>Desde: {corta(desde_regimen(exp, socio))}" if desde_regimen(exp, socio) else
+                                         f"<br/>Desde: {'_' * 5} / {'_' * 5} / {'_' * 8}  " + ayuda({"01": "normalmente, la fecha del matrimonio", "02": "cuando empezó la separación",
+                                                                     "03": "cuando empezó la unión de hecho"}.get(regimen, "en gananciales, normalmente la del matrimonio"))))],
             ["l) Relación con la persona jurídica", dato(CATALOGOS["relacion"].get(socio["relacion"], ""))],
             ["m) Correo electrónico y teléfono", P(f"{esc(d['correo']) or '_' * 28} &nbsp;&nbsp;/&nbsp;&nbsp; {esc(d['telefono']) or raya}")],
             ["n) Dirección", dato(d["domicilio"])]], [.32, .68]),

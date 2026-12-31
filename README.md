@@ -55,6 +55,8 @@ Cubre personas jurídicas: primera declaración, actualización, sustitutoria y 
 
 No cubre a beneficiarios por control o por puesto administrativo superior, mandatarios ni entes jurídicos. En esos casos la app avisa y no genera el Excel.
 
+**Lo que el cliente responde por mensaje** se puede subir como .txt o pegar en «Documentos». La fecha de matrimonio se lee sin IA y va solo en el formato que se firma ante notario, en «Desde»; si el mensaje trae más datos, lo lee Claude. Si no queda claro de quién es un dato, la app lo pregunta.
+
 SUNAT cifra los archivos CT y GE con su propio programa. La app no lo imita: esos archivos los genera el botón del Excel oficial, en una PC con Windows.
 
 ## Datos personales
