@@ -535,7 +535,7 @@ def fusionar(exp: dict, lectura: dict, doc: str) -> list[str]:
 
 
 def _de_la_tabla(exp: dict, fila: dict, entre: list[dict]) -> dict | None:
-    """«JAIME MONTOYA» o «BEATRIZ ELENA»: basta una parte del nombre si solo le corresponde a uno."""
+    """«LUIS SUPUESTO» o «ANA MARIA»: basta una parte del nombre si solo le corresponde a uno."""
     if fila["num_doc"] and (igual := [s for s in entre if datos_socio(exp, s)["num_doc"] == fila["num_doc"]]):
         return igual[0]
     palabras = set(re.findall(r"\w{2,}", plano(fila["nombres"])))
