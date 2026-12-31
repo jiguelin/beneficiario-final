@@ -265,9 +265,26 @@ def _fechas(t: str) -> list[date]:
     return lista
 
 
+_CORREO = re.compile(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+")
+_CELULAR = re.compile(r"(?<!\d)(?:\+?\s?51[\s-]?)?(9\d{2})[\s.-]?(\d{3})[\s.-]?(\d{3})(?!\d)")
+_ROTULOS = set("CELULAR CEL TELEFONO TELEFONOS TELEF TELF TEL FONO MOVIL WHATSAPP WSP NUMERO NUM NRO N NO CORREO CORREOS E MAIL EMAIL GMAIL ELECTRONICO "
+               "CONTACTO DATOS MI MIS SU EL LA DE DEL ES SON Y A".split())
+
+
+def _contacto(texto: str) -> dict:
+    """Celular y correo de una nota que no trae nada más. Si dice otra cosa, la lee Claude."""
+    correos, celulares = set(_CORREO.findall(texto)), {"".join(m) for m in _CELULAR.findall(_CORREO.sub(" ", texto))}
+    resto = plano(_CELULAR.sub(" ", _CORREO.sub(" ", texto)))
+    if len(correos) > 1 or len(celulares) > 1 or re.search(r"\d", resto) or set(re.findall(r"[^\W\d_]+", resto)) - _ROTULOS:
+        return {}
+    return {k: v for k, v in (("telefono", next(iter(celulares), "")), ("correo", next(iter(correos), "").lower())) if v}
+
+
 def leer_nota(nombre: str, datos: bytes) -> dict:
     """Un mensaje del cliente. La fecha de matrimonio se lee sin IA; si el mensaje trae más datos, lo lee Claude."""
     texto = texto_plano(datos)
+    if contacto := _contacto(texto):
+        return {"tipo": "nota", "via": "texto", "avisos": [], "datos": {"datos": contacto, "union": False, "menciona": plano(nombre.rpartition(".")[0])}}
     t, titulo = plano(texto), plano(re.sub(r"[_\-.]", " ", nombre.rpartition(".")[0]))
     basica, sobre = {}, f"{titulo} {t}"
     fechas = [f for f in _fechas(t) if date(1930, 1, 1) <= f <= date.today()]

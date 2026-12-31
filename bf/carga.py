@@ -6,7 +6,7 @@ from collections.abc import Callable
 from datetime import date
 
 from . import lectores
-from .modelo import anotar_buen_contribuyente, declarado_en, empresa_socia_de, foto, fusionar, iguales, olvidar_porcentajes
+from .modelo import anotar_buen_contribuyente, declarado_en, empresa_socia_de, foto, fusionar, iguales, olvidar_porcentajes, relacionar_datos
 
 # Primero los documentos con los datos más completos y vigentes. La copia literal va al final: muestra a los fundadores.
 PRIORIDAD = ["excel_3800", "ficha_ruc", "matricula", "reporte", "fv710", "fv621", "envio_3800", "archivo_sunat", "formato_bf",
@@ -78,7 +78,7 @@ def aplicar(exp: dict, leidos: list[dict]) -> list[dict]:
     orden = lambda x: PRIORIDAD.index(x["lectura"]["tipo"]) if x["lectura"]["tipo"] in PRIORIDAD else len(PRIORIDAD)
     exp["documentos"] = [d for d in exp["documentos"] if d["tipo"] != "tabla_socios" or d["tomado"]]  # la que no se pudo usar se vuelve a intentar
     conocidos = {d["huella"] for d in exp["documentos"]}
-    anotados = []
+    anotados, juntos = [], {}
     for x in sorted(leidos, key=orden):
         lectura = x["lectura"]
         if x["huella"] in conocidos and not empresa_socia_de(exp, lectura):
@@ -87,16 +87,24 @@ def aplicar(exp: dict, leidos: list[dict]) -> list[dict]:
             continue
         nombre = _nombre_unico(exp, x["nombre"], x["carpeta"])
         tomado = fusionar(exp, lectura, nombre)
+        juntos[nombre] = _personas_con(x, leidos)
         entrada = {"nombre": nombre, "tipo": lectura["tipo"], "via": lectura.get("via", ""), "tomado": tomado,
                    "avisos": list(lectura.get("avisos", [])), "errores": lectura.get("errores", []),
                    "huella": x["huella"], "fecha": date.today().isoformat()}
         exp["documentos"].append(entrada)
         conocidos.add(x["huella"])
         anotados.append(entrada)
+    relacionar_datos(exp, juntos)
     olvidar_porcentajes(exp)
     for orden in {(x["lectura"].get("constancia") or {}).get("orden") for x in leidos} - {None, ""}:
         _ya_declaro(exp, orden)
     return anotados
+
+
+def _personas_con(x: dict, leidos: list[dict]) -> list[dict]:
+    """De quiénes son los DNI que se subieron junto con este archivo: los de su carpeta o, si ahí no hay, todos."""
+    dni = [(y["carpeta"], p) for y in leidos if y["lectura"]["tipo"] == "dni" for p in y["lectura"].get("personas") or [] if p.get("num_doc") or p.get("nombres")]
+    return [p for carpeta, p in dni if carpeta == x["carpeta"]] or [p for _, p in dni]
 
 
 def _ya_declaro(exp: dict, orden: str) -> None:
@@ -151,7 +159,16 @@ def reclamar(sueltos: list[dict], expedientes: list[dict]) -> tuple[dict[str, li
             asignados.setdefault(candidatos[0], []).append(x)
         else:
             resto.append(x)
+    if len(asignados) == 1:  # lo que no dice de quién es va con lo que se subió junto
+        anonimos = [x for x in resto if _sin_dueno(x["lectura"])]
+        next(iter(asignados.values())).extend(anonimos)
+        resto = [x for x in resto if x not in anonimos]
     return asignados, resto
+
+
+def _sin_dueno(lectura: dict) -> bool:
+    personas = lectura.get("personas") or []
+    return bool(lectura.get("datos") or personas) and not lectura.get("empresa") and not any(p.get("num_doc") or p.get("nombres") for p in personas)
 
 
 def escaneos(leidos: list[dict]) -> list[dict]:

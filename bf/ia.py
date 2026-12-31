@@ -88,6 +88,9 @@ Si se lee con dificultad, escríbelo y anótalo en datos_dudosos.
 El anverso y el reverso de un mismo DNI pueden venir en archivos distintos, uno a continuación del otro. Únelos en un solo \
 documento. El reverso del DNI azul no lleva el nombre ni el número: si no es claro de quién es, anótalo en datos_dudosos.
 
+La foto puede venir girada o con reflejos. En el DNI electrónico, el número, el nacimiento y el nombre se repiten en las líneas con «<<<»: \
+compáralos y, si algo no coincide, anótalo en datos_dudosos. Los nombres y apellidos completos son los del anverso.
+
 En una copia literal, los socios fundadores están en el asiento de constitución. La fecha cierta de cada socio es la de la \
 escritura pública por la que adquirió sus acciones, no la de la inscripción.
 

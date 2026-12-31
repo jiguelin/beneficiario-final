@@ -641,8 +641,9 @@ def _acomodar_persona(exp: dict, p: dict, doc: str, via: str) -> str:
             poner(exp, s["id"], "regimen_desde", p.get("regimen_desde"), doc, via)
             s["pareja"] = {k: v for k, v in p.items() if k in PROPIOS_DE_LA_PAREJA} | {"doc": doc, "via": via}
             return f"documento del cónyuge de {nombre_corto(exp, s)}"
-    exp["personas_sueltas"] = [x for x in exp["personas_sueltas"] if x.get("num_doc") != num or not num]
-    exp["personas_sueltas"].append({**{k: v for k, v in p.items() if k not in ("doc", "via")}, "doc": doc, "via": via})
+    previa = next((x for x in exp["personas_sueltas"] if num and x.get("num_doc") == num), {})
+    exp["personas_sueltas"] = [x for x in exp["personas_sueltas"] if x is not previa]
+    exp["personas_sueltas"].append({**previa, **{k: v for k, v in p.items() if v not in ("", None)}, "doc": doc, "via": via})
     return f"documento de {nombres.title() or num}, que todavía no figura como socio ni gerente"
 
 
@@ -829,6 +830,47 @@ def resolver_datos(exp: dict, indice: int, de: list[str]) -> str:
     """Una persona indicó de quién son. Sin nadie, no van en esta declaración."""
     d = exp["datos_sueltos"].pop(indice)
     return _anotar_en(exp, d, anotar_datos(exp, d, de, elegido=True) if de else f"{describir_datos(d)}, que no va en esta declaración")
+
+
+def relacionar_datos(exp: dict, juntos: dict[str, list[dict]]) -> None:
+    """Los datos que no dicen de quién son se anotan solos si no hay duda. Si la hay, quedan para preguntar.
+
+    juntos: documento → personas de los DNI que se subieron con él.
+    """
+    for d in [d for d in exp["datos_sueltos"] if not solo_de_pareja(d)]:
+        if not (dueno := _dueno_probable(exp, d, juntos.get(d["doc"], []))):
+            continue
+        exp["datos_sueltos"] = [x for x in exp["datos_sueltos"] if x is not d]
+        if isinstance(dueno, dict):  # su DNI todavía no es de un socio ni del gerente
+            dueno.update({k: v for k, v in d["datos"].items() if k in ("telefono", "correo") or not dueno.get(k)})
+            _anotar_en(exp, d, f"{describir_datos(d)}, de {(dueno.get('nombres') or dueno.get('num_doc')).title()}")
+            continue
+        s = socio_por_id(exp, dueno)
+        objeto = objeto_de(exp, "rep" if dueno == "rep" or s["es_rep"] else dueno)
+        for campo in ("telefono", "correo"):  # el que acaba de dar vale más que el de la Ficha RUC, pero no más que el escrito a mano
+            if d["datos"].get(campo) and objeto["origen"].get(campo, {}).get("via") not in (None, "mano"):
+                objeto[campo] = ""
+        _anotar_en(exp, d, anotar_datos(exp, d, [dueno]))
+
+
+def _dueno_probable(exp: dict, d: dict, juntas: list[dict]) -> str | dict | None:
+    """«rep», el id del socio o la persona suelta. Primero, a quien nombran el correo o el archivo; luego, el único DNI que vino con el dato."""
+    gente = [(s["id"], datos_socio(exp, s)) for s in exp["socios"] if not s["es_empresa"]]
+    if not any(s["es_rep"] for s in exp["socios"]) and (exp["representante"]["num_doc"] or exp["representante"]["nombres"]):
+        gente.append(("rep", exp["representante"]))
+    gente += [(p, p) for p in exp["personas_sueltas"]]
+    es = lambda p, num, nombres: bool(num and p.get("num_doc") == num or nombres and p.get("nombres") and mismas_palabras(p["nombres"], nombres))
+    pareja = d["datos"].get("doc_conyuge"), d["datos"].get("conyuge")
+    gente = [(quien, p) for quien, p in gente if (p.get("num_doc") or p.get("nombres")) and not es(p, *pareja)]
+    pistas = re.sub(r"[^A-Z]", "", plano(f"{d['datos'].get('correo', '').partition('@')[0]} {d['doc'].rpartition('.')[0]}"))
+    puntos = [sum(t in pistas for t in set(re.findall(r"[A-Z]{4,}", plano(p["nombres"])))) if p.get("nombres") else 0 for _, p in gente]
+    if puntos and max(puntos) and puntos.count(max(puntos)) == 1:
+        return gente[puntos.index(max(puntos))][0]
+    if juntas:
+        suyos = [quien for quien, p in gente if any(es(p, j.get("num_doc"), j.get("nombres")) for j in juntas)]
+        distintas = {plano_doc(j.get("num_doc")) or plano(j.get("nombres")) for j in juntas}
+        return suyos[0] if len(suyos) == len(distintas) == 1 else None
+    return gente[0][0] if len(gente) == 1 and "domicilio" not in d["datos"] else None  # una dirección sola puede ser de su pareja
 
 
 def _anotar_en(exp: dict, d: dict, texto: str) -> str:
