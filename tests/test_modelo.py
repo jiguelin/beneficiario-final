@@ -130,3 +130,15 @@ def test_un_nombre_cortado_por_sunat_no_es_otro_nombre():
     M.poner(e, "rep", "nombres", "ANA DEL CA PRUEBA INVENTADA", "710.pdf", "texto")
     M.poner(e, "rep", "nombres", "ANA DEL CARMEN PRUEBA INVENTADA", "ficha.pdf", "texto")
     assert e["representante"]["nombres"] == "ANA DEL CARMEN PRUEBA INVENTADA" and not e["conflictos"]
+
+
+def test_al_actualizarse_la_app_no_queda_el_almacen_anterior(monkeypatch):
+    """Guardarlo en memoria hacía que las empresas llegaran sin los campos nuevos y la lista fallara."""
+    from bf import sesion
+    monkeypatch.setenv("DATABASE_URL", "postgresql://prueba")
+    monkeypatch.setattr(sesion, "_preparar", lambda url: True)
+    class Nuevo(sesion.Almacen):
+        pass
+    sesion.almacen()
+    monkeypatch.setattr(sesion, "Almacen", Nuevo)
+    assert isinstance(sesion.almacen(), Nuevo)

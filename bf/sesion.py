@@ -27,8 +27,10 @@ def hoy() -> date:
 
 
 @st.cache_resource(show_spinner="Conectando con la base de datos…")
-def _neon(url: str) -> Almacen:
-    return Almacen(url)
+def _preparar(url: str) -> bool:
+    """Crea las tablas una sola vez. No guarda el Almacen: al actualizarse la app seguiría usando el código anterior."""
+    Almacen(url).crear_tablas()
+    return True
 
 
 def hay_base() -> bool:
@@ -37,7 +39,9 @@ def hay_base() -> bool:
 
 def almacen() -> Almacen | Memoria:
     if hay_base():
-        return _neon(secreto("DATABASE_URL"))
+        url = secreto("DATABASE_URL")
+        _preparar(url)
+        return Almacen(url)
     if "memoria" not in st.session_state:
         st.session_state.memoria = Memoria()
     return st.session_state.memoria

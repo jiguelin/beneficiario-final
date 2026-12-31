@@ -11,6 +11,7 @@ pytestmark = pytest.mark.skipif(not URL, reason="sin base de prueba")
 
 def test_guardar_leer_y_no_pisar(exp):
     a = Almacen(URL)
+    a.crear_tablas()
     try:
         assert a.guardar(exp, "Ana", "Creó") == 1
         otra = a.uno(exp["id"])

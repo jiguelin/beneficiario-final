@@ -39,6 +39,8 @@ class CambioAjeno(Exception):
 class Almacen:
     def __init__(self, url: str):
         self.url = url
+
+    def crear_tablas(self) -> None:
         with self._conexion() as c:
             c.execute(ESQUEMA)
 
