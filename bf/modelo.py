@@ -54,6 +54,7 @@ def nuevo() -> dict:
         "periodo_manual": "", "motivo_manual": "",
         "representante": persona_vacia(), "socios": [], "capitales": [], "nombres_vistos": {}, "personas_sueltas": [], "datos_sueltos": [],
         "documentos": [], "conflictos": [], "historial": [], "declarado_antes": None, "revisados": [], "generados": [], "ingresos_anio": {},
+        "meses_anio": {}, "ingresos_mano": {},
     }
 
 
@@ -540,6 +541,14 @@ def fusionar(exp: dict, lectura: dict, doc: str) -> list[str]:
 
     for anio, monto in (lectura.get("ingresos_anio") or {}).items():
         exp["ingresos_anio"][anio] = max(monto, exp["ingresos_anio"].get(anio, 0))
+        if anio in ("2021", "2022"):
+            tomado.append(f"ingresos de {anio}")
+    for anio, meses in (lectura.get("meses_anio") or {}).items():
+        for mes, registro in meses.items():
+            previo = exp["meses_anio"].setdefault(anio, {}).get(mes)
+            if not previo or (registro.get("presentada") or "") >= (previo.get("presentada") or ""):
+                exp["meses_anio"][anio][mes] = registro
+            tomado.append(f"ventas de {mes}/{anio}")
     if lectura.get("declarado"):
         exp["declarado_antes"] = {**lectura["declarado"], "doc": doc}
         tomado.append(f"declaración anterior, periodo {lectura['declarado'].get('periodo')}")

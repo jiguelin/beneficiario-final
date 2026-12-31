@@ -6,9 +6,9 @@ import streamlit as st
 from .. import sesion, ui
 from ..modelo import declarado_en, forma_de_presentar
 from ..parametros import PARAMETROS, enlace
-from ..reglas import (ETIQUETA_SUMA, FIN_NUEVAS, INICIO_NUEVAS, SITUACIONES, UIT, a_fecha, calcular_ingresos, corta, estado_plazo,
+from ..reglas import (ETIQUETA_SUMA, FIN_NUEVAS, INICIO_NUEVAS, SITUACIONES, UIT, a_fecha, calcular_ingresos, comprobar_periodo, corta, estado_plazo,
                       fechas_vencimiento, larga, multa, nombre_periodo, partes, que_me_toca, tramo_anterior, tramos)
-from ..validaciones import otro_periodo_le_tocaba, presentada
+from ..validaciones import presentada
 from . import archivos
 
 TIPO = {"original": "Declaración original", "actualizacion": "Nueva declaración por cambio de datos", "sustitutoria": "Sustitutoria",
@@ -134,15 +134,48 @@ def _error(exp: dict) -> None:
     st.caption("La corrección lleva toda la información, también la que no cambió.")
 
 
+# ── Comprobar una declaración ya presentada ───────────────────────────────────
+def _comprobacion(exp: dict, hoy) -> None:
+    """Para un cliente nuevo que dice que ya declaró: ¿lo hizo en el periodo que le tocaba?"""
+    if not (c := comprobar_periodo(exp, hoy)):
+        return
+    icono = {"bien": ":green[:material/check_circle:]", "mal": ":orange[:material/warning:]", "falta": ":gray[:material/help:]"}[c["nivel"]]
+    with st.container(border=True):
+        st.markdown(f"{icono} **{c['titulo']}**  \n{c['texto']}")
+        if not c["filas"]:
+            return
+        if c["plazo"]:
+            st.write(c["plazo"])
+        st.markdown("| Año | Ingresos netos | Tocaba si pasaba de | |\n|---|---:|---:|---|\n" + "\n".join(
+            f"| {f['anio']} | {'S/ ' + format(f['monto'], ',.0f') if f['monto'] is not None else '-'} | S/ {f['limite']:,.0f} ({f['uit']} UIT), en {f['periodo']} | {f['dice']} |"
+            for f in c["filas"]))
+        if c["faltan"] or exp["ingresos_mano"]:
+            anios = sorted(set(c["faltan"]) | {int(a) for a in exp["ingresos_mano"]})
+            for col, anio in zip(st.columns(2), anios):
+                k = ui.clave("exp", f"ingreso_{anio}")
+                col.text_input(f"Ingresos netos de {anio} (S/)", value=ui.con_miles(exp["ingresos_mano"].get(str(anio))), key=k, on_change=_monto_anio, args=(str(anio), k))
+            lista = " y ".join(str(a) for a in anios)
+            st.caption(f"Escríbelos aquí o sube en «Documentos» la declaración anual (FV 710) de {lista}, o sus doce FV 621. "
+                       "Un reporte tributario emitido hoy ya no trae esos años.")
+        st.caption(f"Reglas: {enlace('tramos_antes')}, artículos 2 y 3.")
+
+
+def _monto_anio(anio: str, llave: str) -> None:
+    valor, mano = ui.a_numero(st.session_state[llave]), sesion.exp()["ingresos_mano"]
+    if valor is None:
+        mano.pop(anio, None)
+    else:
+        mano[anio] = valor
+    sesion.cambio()
+
+
 # ── Resultado ─────────────────────────────────────────────────────────────────
 def _resultado(exp: dict, toca: dict, hoy) -> None:
     st.subheader("Qué me toca")
     if toca["nada"] and exp["historial"]:
         ultimo = exp["historial"][-1]
         _ya_presentado(ultimo, ultimo.get("periodo") or "sin dato", None)
-        if tocaba := otro_periodo_le_tocaba(exp, ultimo, hoy):
-            st.warning(f"La primera declaración de esta empresa tocaba en {tocaba}. Si la de {ultimo['periodo']} fue por un cambio, está bien. "
-                       "Si fue la primera, revísalo: SUNAT no la toma como presentada si se hizo en otro periodo.")
+        _comprobacion(exp, hoy)
         if not ultimo.get("foto") and not declarado_en(exp, ultimo.get("periodo", "")):
             st.info("Sube también el Excel que se envió, en «Documentos». Así, si algo cambia, la app sabe qué se había declarado.")
         archivos.siguiente(exp, ultimo)
@@ -157,6 +190,7 @@ def _resultado(exp: dict, toca: dict, hoy) -> None:
     plazo = estado_plazo(periodo, ruc, hoy, exp["buen_contribuyente"], toca.get("limite"))
     if previo := presentada(exp, toca):
         _ya_presentado(previo, periodo, plazo["vence"] if toca["tipo"] == "original" else None)
+        _comprobacion(exp, hoy)
         archivos.siguiente(exp, previo)
         st.markdown(f"**Por qué ese periodo:** {ui.md(toca['motivo'])}")
         return

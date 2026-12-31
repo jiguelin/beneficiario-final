@@ -212,6 +212,89 @@ def tramo_anterior(ingresos_anio: dict) -> dict | None:
     return None
 
 
+def ingresos_del_anio(exp: dict, anio: int) -> tuple[float | None, bool]:
+    """Ingresos netos de 2021 o 2022 y si el dato está completo. Con los FV 621, solo lo está si están los doce meses."""
+    mano = exp["ingresos_mano"].get(str(anio))
+    if mano is not None:
+        return mano, True
+    meses = exp["meses_anio"].get(str(anio)) or {}
+    por_mes = calcular_ingresos({"fv621": meses})["monto"]
+    anual = exp["ingresos_anio"].get(str(anio))
+    montos = [m for m in (anual, por_mes) if m is not None]
+    return (max(montos), anual is not None or len(meses) == 12) if montos else (None, False)
+
+
+def comprobar_periodo(exp: dict, hoy: date) -> dict | None:
+    """¿La primera declaración se presentó en el periodo que le tocaba según sus ingresos?
+
+    Los tramos de 2022 y 2023 (R.S. 000041-2022) miran los ingresos de 2021 y 2022, no los de 2024. El de 2023/05 es solo para quien no estaba
+    obligada antes. Devuelve nivel («bien», «mal» o «falta»), texto, filas de la tabla y los años cuyo ingreso falta.
+    """
+    envios = sorted(h["periodo"] for h in exp["historial"] if h.get("periodo") and h.get("tipo") != "actualizacion")
+    if not envios:
+        return None
+    hecho, empresa = envios[0], exp["empresa"]
+    if hecho == PARAMETROS["tramos_anteriores"][0]["periodo"]:
+        return {"nivel": "falta", "titulo": "Esto no sale de sus ingresos", "filas": [], "faltan": [],
+                "texto": f"{hecho} les tocaba solo a los principales contribuyentes (PRICO) de noviembre de 2019. Confírmalo con la empresa."}
+    inicio = a_fecha(empresa["fecha_activacion"]) or a_fecha(empresa["fecha_inscripcion"])
+    filas, pasa = [], {}
+    for anio in (2021, 2022):
+        minimo = min(t["mas_de_uit"] for t in PARAMETROS["tramos_anteriores"] if t.get("anio") == anio)
+        limite = minimo * UIT[anio]
+        monto, completo = ingresos_del_anio(exp, anio)
+        if inicio and inicio.year > anio:
+            pasa[anio], dice = False, "Aún no tenía RUC"
+        elif monto is not None and monto > limite:
+            pasa[anio], dice = True, "Pasa"
+        elif monto is not None and completo:
+            pasa[anio], dice = False, "No pasa"
+        else:
+            pasa[anio], dice = None, "Falta el dato" if monto is None else "Faltan meses"
+        filas.append({"anio": anio, "monto": monto, "limite": limite, "uit": minimo, "dice": dice, "periodo": "2022/05 o 2022/08" if anio == 2021 else "2023/05"})
+    faltan = [a for a in (2021, 2022) if pasa[a] is None]
+    r = {"filas": filas, "faltan": faltan, "plazo": ""}
+    envio = next(h for h in exp["historial"] if h.get("periodo") == hecho)
+    vence, fecha = vencimiento(hecho, empresa["ruc"], exp["buen_contribuyente"]), a_fecha(envio.get("fecha"))
+    if vence and fecha:
+        r["plazo"] = f"Se presentó el {corta(fecha)} y vencía el {corta(vence)}: " + ("a tiempo." if fecha <= vence else "fuera de plazo.")
+    if pasa[2021]:
+        mil = ingresos_del_anio(exp, 2021)[0] > 1000 * UIT[2021]
+        toca = "2022/05" if mil else "2022/08"
+        if not mil and not ingresos_del_anio(exp, 2021)[1]:
+            return {**r, "nivel": "falta", "titulo": "Faltan meses de 2021", "faltan": [2021], "texto": "Con los que hay no se sabe si pasó de 1,000 UIT."}
+    elif pasa[2022]:
+        toca = "2023/05"
+    elif hecho in ("2022/05", "2022/08"):
+        toca = "" if pasa[2021] is None else ("otro" if pasa[2022] is None else None)
+    elif hecho <= "2023/05":
+        toca = "" if pasa[2022] is None else None
+    else:
+        toca = None
+    if toca == "":
+        anio = 2022 if hecho == "2023/05" or pasa[2021] is False else 2021
+        return {**r, "nivel": "falta", "titulo": f"Falta un dato para comprobar {hecho}",
+                "texto": f"Lo decide el ingreso neto de {anio}, que aún no está. Los ingresos de 2024 no sirven para ese periodo."}
+    if toca is None:
+        ahora = _segun_reglas({**exp, "situacion": "primera", "obligada_antes": False}, hoy)
+        if not ahora["periodo"]:
+            return {**r, "nivel": "falta", "titulo": f"Falta un dato para comprobar {hecho}", "texto": f"Se necesita {ahora['falta']}."}
+        toca = ahora["periodo"]
+    if toca == hecho:
+        antes = [a for a in faltan if a < 2022 or hecho > "2023/05"]
+        sujeto = ""
+        if antes:
+            topes = " y ".join(f"en {f['anio']} no pasó de S/ {f['limite']:,.0f}" for f in filas if f["anio"] in antes)
+            sujeto = f" Falta confirmar que {topes}: si pasó, le tocaba antes."
+        return {**r, "nivel": "bien", "titulo": f"{hecho} coincide con sus ingresos", "texto": f"Es el periodo que le tocaba para su primera declaración.{sujeto}"}
+    if toca == "otro":
+        texto = f"Sus ingresos de 2021 no llegaban a lo que pedía {hecho}."
+    else:
+        texto = f"Por sus ingresos, la primera le tocaba en {toca}."
+    return {**r, "nivel": "mal", "titulo": f"{hecho} no coincide con sus ingresos",
+            "texto": texto + f" Si la de {hecho} fue por un cambio de socios o de datos, está bien. Si fue la primera, revísalo: SUNAT no la toma como presentada si se hizo en otro periodo."}
+
+
 # ── ¿Qué me toca? ─────────────────────────────────────────────────────────────
 SITUACIONES = {
     "primera": "Es la primera vez que declara",

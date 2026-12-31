@@ -622,7 +622,7 @@ def leer_fv710(datos: bytes) -> dict:
         lectura["representante"] = {**rep, "_via": {"nombres": "orden"}}
     if anio == 2024:
         lectura["ingresos_2024"] = {"fv710": {c: cas.get(c, 0.0) for c in CASILLAS_710}}
-    else:
+    elif anio not in (2021, 2022):
         lectura["avisos"].append(f"Es la declaración anual {anio}. El tramo se define con la de 2024; esta sirve para el capital y el representante legal.")
     if anio:
         lectura["ingresos_anio"] = {str(anio): sum(cas.get(c) or 0 for c in CASILLAS_710)}
@@ -653,6 +653,8 @@ def leer_fv621(datos: bytes) -> dict:
             lectura["avisos"].append("Se presentó después del 31/10/2025, así que no cuenta para el tramo.")
         else:
             lectura["ingresos_2024"] = {"fv621": {mes: registro}}
+    elif anio in ("2021", "2022"):  # deciden si le tocaba declarar en 2022 o 2023
+        lectura["meses_anio"] = {anio: {mes: registro}}
     else:
         lectura["avisos"].append(f"Es de {mes}/{anio}. Para el tramo se necesitan los meses de 2024.")
     return lectura
