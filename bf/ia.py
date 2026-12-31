@@ -14,7 +14,7 @@ from PIL import Image, ImageOps
 from pydantic import BaseModel, Field
 
 from .lectores import texto_plano
-from .modelo import relacion_cargo, relacion_socio, tipo_empresa
+from .modelo import SIN_DUENO, relacion_cargo, relacion_socio, tipo_empresa
 from .reglas import a_fecha
 
 MODELO = "claude-sonnet-5-6"
@@ -252,9 +252,6 @@ def _mensaje(d: Documento, lectura: dict) -> None:
         del sin_nombre["estado_civil"]  # la fecha ya lo dice
     if sin_nombre:
         lectura["datos"] = {"datos": sin_nombre, "union": union, "menciona": sin_nombre.get("conyuge", "")}
-
-
-SIN_DUENO = ("nacimiento", "domicilio", "correo", "telefono", "estado_civil", "conyuge", "doc_conyuge", "regimen", "regimen_desde")
 
 
 def convertir(d: Documento) -> dict:

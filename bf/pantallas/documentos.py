@@ -242,11 +242,12 @@ def _pegar() -> None:
 
 
 def _de_quien_son(exp: dict) -> None:
-    """Datos de un mensaje que no dice de quién son: «nuestro matrimonio fue el…» cuando hay más de una pareja posible."""
+    """Datos que no dicen de quién son: el reverso de un DNI, o «nuestro matrimonio fue el…» cuando hay más de una pareja posible."""
     for i, d in enumerate(exp["datos_sueltos"]):
         k = f"datos.{exp['id']}.{st.session_state.vuelta}.{i}"
         with st.container(border=True):
             st.markdown(f":orange[:material/help:] **¿De quién es?** {ui.md(describir_datos(d))}")
+            st.caption(ui.md(f"Sale de {d['doc']}"))
             if solo_de_pareja(d):
                 opciones = {tuple(s["id"] for s in g): " y ".join(nombre_corto(exp, s) for s in g)
                             for g in grupos_de_pareja(exp) or [[s] for s in exp["socios"] if not s["es_empresa"]]}
@@ -255,7 +256,7 @@ def _de_quien_son(exp: dict) -> None:
                 opciones |= {(s["id"],): nombre_corto(exp, s) for s in exp["socios"] if not s["es_empresa"]}
             opciones[()] = "No va en esta declaración"
             a, b = st.columns([2.2, 1], vertical_alignment="bottom")
-            elegido = a.selectbox("El mensaje no lo dice, o hay más de una posibilidad", list(opciones), index=None, key=f"{k}.que", placeholder="Elegir",
+            elegido = a.selectbox("El documento no lo dice, o hay más de una posibilidad", list(opciones), index=None, key=f"{k}.que", placeholder="Elegir",
                                   format_func=opciones.get)
             if b.button("Usar", key=f"{k}.usar", disabled=elegido is None, width="stretch"):
                 _listo(f"Indicó de quién es: {resolver_datos(exp, i, list(elegido))}")

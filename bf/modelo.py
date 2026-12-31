@@ -72,6 +72,12 @@ def al_dia(exp: dict) -> dict:
         completar(socio_vacio(), s)
         _corregir_empresa(s)
     _quitar_constancias_mal_leidas(exp)
+    if any(not p.get("num_doc") and not p.get("nombres") for p in exp["personas_sueltas"]):
+        reacomodar(exp)
+        for d in exp["documentos"]:
+            for x in exp["datos_sueltos"]:
+                if d["nombre"] == x["doc"]:
+                    d["tomado"] = [f"{describir_datos(x)}. Falta decir de quién es" if t.startswith("documento de ,") else t for t in d["tomado"]]
     return exp
 
 
@@ -510,7 +516,8 @@ def fusionar(exp: dict, lectura: dict, doc: str) -> list[str]:
 
     for p in lectura.get("personas") or []:  # un DNI o un formato firmado: completa a quien ya esté en el expediente
         anotar_nombre(exp, p.get("num_doc", ""), p.get("nombres", ""), doc)
-        tomado.append(_acomodar_persona(exp, p, doc, via))
+        if texto := _acomodar_persona(exp, p, doc, via):
+            tomado.append(texto)
     if rep or socios:
         reacomodar(exp)
     if lectura.get("datos"):  # un mensaje que no dice de quién es: «nuestro matrimonio fue el…»
@@ -611,6 +618,9 @@ def anotar_envio(exp: dict, envio: dict) -> None:
 
 def _acomodar_persona(exp: dict, p: dict, doc: str, via: str) -> str:
     num, nombres = p.get("num_doc", ""), p.get("nombres", "")
+    if not num and not nombres:  # el reverso de un DNI: trae la dirección, pero no dice de quién es
+        datos = {k: v for k, v in p.items() if k in SIN_DUENO and v}
+        return acomodar_datos(exp, {"datos": datos, "union": False, "menciona": "", "doc": doc, "via": via}) if datos else ""
     rep = exp["representante"]
     socio = buscar_socio(exp, num, nombres)
     es_del_rep = bool((num and rep["num_doc"] == num) or
@@ -638,6 +648,7 @@ def _acomodar_persona(exp: dict, p: dict, doc: str, via: str) -> str:
 
 # ── Documentos de alguien que no es socio ni gerente ──────────────────────────
 CON_PAREJA = ("02", "05")
+SIN_DUENO = ("nacimiento", "domicilio", "correo", "telefono", "estado_civil", "conyuge", "doc_conyuge", "regimen", "regimen_desde")
 PROPIOS_DE_LA_PAREJA = CAMPOS_PERSONA + ["estado_civil"]
 
 

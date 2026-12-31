@@ -121,3 +121,28 @@ def test_pegar_el_mensaje(app, exp):  # noqa: F811
     boton(app, "Leer mensaje").click().run()
     e = app.session_state["exp"]
     assert not app.exception and e["socios"][0]["regimen_desde"] == "2012-08-15" and e["documentos"][-1]["nombre"] == "Mensaje del cliente.txt"
+
+
+def test_el_reverso_de_un_dni_que_llega_solo(app, exp):  # noqa: F811
+    antes = len(exp["personas_sueltas"])
+    persona = {"tipo_doc": "", "domicilio": "CALLE INVENTADA 100, LINCE"}
+    carga.aplicar(exp, [{"nombre": "IMG_2.HEIC", "carpeta": "", "huella": "r1", "lectura": {"tipo": "dni", "via": "claude", "personas": [persona]}}])
+    suelto, = exp["datos_sueltos"]
+    assert len(exp["personas_sueltas"]) == antes and suelto["datos"] == {"domicilio": persona["domicilio"]}
+    assert "Falta decir de quién es" in exp["documentos"][-1]["tomado"][0]
+    sid = next(s["id"] for s in exp["socios"] if not s["es_rep"])
+    exp["socios"] = [{**s, "domicilio": "" if s["id"] == sid else s["domicilio"]} for s in exp["socios"]]
+    abrir(app, exp, "Documentos")
+    lista = next(s for s in app.selectbox if s.key.endswith(".que"))
+    lista.set_value((sid,)).run()
+    boton(app, "Usar").click().run()
+    e = app.session_state["exp"]
+    assert not app.exception and modelo.socio_por_id(e, sid)["domicilio"] == persona["domicilio"] and not e["datos_sueltos"]
+
+
+def test_recupera_el_reverso_que_una_version_anterior_dejo_suelto(exp):
+    exp["personas_sueltas"] = [{"domicilio": "CALLE INVENTADA 100", "doc": "r.jpg", "via": "claude"}]
+    exp["documentos"].append({"nombre": "r.jpg", "tipo": "dni", "tomado": ["documento de , que todavía no figura como socio ni gerente"]})
+    modelo.al_dia(exp)
+    assert not exp["personas_sueltas"] and exp["datos_sueltos"][0]["datos"] == {"domicilio": "CALLE INVENTADA 100"}
+    assert exp["documentos"][-1]["tomado"] == ["domicilio CALLE INVENTADA 100. Falta decir de quién es"]
