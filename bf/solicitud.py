@@ -83,7 +83,7 @@ def _de_la_pareja(exp: dict, todo: bool) -> list[dict]:
     dni = "SUNAT pide el número; el nombre va en el formato que firma el socio." + tranquilidad
     regimen = _punto("Régimen patrimonial (sociedad de gananciales o separación de patrimonios)",
                      "SUNAT lo pide. Si no firmaron nada distinto, es sociedad de gananciales.")
-    fecha = "va en el formato que firma el socio."
+    # La fecha del régimen no se pide: la declaración no la lleva. En el formato es «Desde: dd/mm/aaaa» y la escribe quien firma.
     bloques, sin_saber = [], []
     for nombre, p, s in _personas(exp):
         if not s or s["estado_civil"] in ("01", "03", "04"):
@@ -95,12 +95,13 @@ def _de_la_pareja(exp: dict, todo: bool) -> list[dict]:
             puntos = [] if pareja_es_socia(exp, s) else [_punto(f"{'Foto del DNI' if p['es_residente'] else 'Documento de identidad'} de su {'cónyuge' if casado else 'conviviente'}, por ambas caras", dni)]
             if casado and (todo or not s["regimen"]):
                 puntos.append(regimen)
-            puntos.append(_punto("Fecha del matrimonio", fecha) if casado else
-                          _punto("Fecha de la unión de hecho y, si la tienen, copia de su inscripción en SUNARP", "la fecha va en el formato y la inscripción la sustenta."))
-            bloques.append({"titulo": "Cónyuge" if casado else "Conviviente", "de": [nombre], "puntos": puntos})
+            if not casado:
+                puntos.append(_punto("Si inscribieron la unión de hecho en SUNARP, copia de la inscripción", "la sustenta."))
+            if puntos:
+                bloques.append({"titulo": "Cónyuge" if casado else "Conviviente", "de": [nombre], "puntos": puntos})
     if sin_saber or not exp["socios"]:
         bloques.append({"titulo": "Solo si está casado(a) o es conviviente", "de": sin_saber, "puntos": [
-            _punto("Foto del DNI de su cónyuge o conviviente, por ambas caras", dni), regimen, _punto("Fecha del matrimonio o de la unión de hecho", fecha)]})
+            _punto("Foto del DNI de su cónyuge o conviviente, por ambas caras", dni), regimen]})
     return bloques
 
 
@@ -141,7 +142,7 @@ def _de_las_empresas(exp: dict, todo: bool) -> list[dict]:
         puntos = [_punto("Documento de identidad o pasaporte, por ambas caras", "para declarar sus datos tal como figuran en el documento."),
                   *(_de_afuera(None) if fuera else [_punto("Domicilio actual", "va en la declaración.")]),
                   _punto("Teléfono y correo electrónico", "SUNAT los pide como dato de contacto."),
-                  _punto("Estado civil y, si está casada o es conviviente, documento del cónyuge, régimen patrimonial y fecha del matrimonio",
+                  _punto("Estado civil y, si está casada o es conviviente, documento de su pareja y régimen patrimonial",
                          "SUNAT pide estos datos de cada beneficiario final.")]
         salida.append({"titulo": f"De cada persona con {desde}% o más de {nombre}" if not s["duenos"] else f"De cada dueño de {nombre} que falta y tiene {desde}% o más",
                        "puntos": puntos})

@@ -117,7 +117,7 @@ def formato_bf(exp: dict, socio: dict) -> bytes:
             ["i) Cónyuge o pareja de unión de hecho", socio["conyuge"].upper() if civil in ("02", "05") else "No corresponde"],
             ["j) Documento del cónyuge o pareja", socio["doc_conyuge"] if civil in ("02", "05") else "No corresponde"],
             ["k) Régimen patrimonial", P(marca([("01", "Sociedad de gananciales"), ("02", "Separación de patrimonios"), ("03", "Unión de hecho")], regimen) +
-                                        f"<br/>Desde: {raya}") if civil in ("02", "05") else "No corresponde"],
+                                        f"<br/>Desde (dd/mm/aaaa): {raya}") if civil in ("02", "05") else "No corresponde"],
             ["l) Relación con la persona jurídica", CATALOGOS["relacion"].get(socio["relacion"], "")],
             ["m) Correo electrónico y teléfono", f"{d['correo']}    {d['telefono']}".strip()],
             ["n) Dirección", d["domicilio"]]], [.32, .68]),

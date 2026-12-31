@@ -49,6 +49,9 @@ def _formatos(exp: dict) -> None:
     fecha = "No se sube a SUNAT." if es_simplificado(exp) else "Esa fecha va en la declaración."
     fuera = " o, si está fuera del Perú, en el consulado peruano," if any(not datos_socio(exp, s)["es_residente"] for s in declara) else ""
     st.write(f"Cada beneficiario firma el suyo ante notario{fuera} y lo entrega a la empresa. {fecha} Lo que falte sale en blanco para llenarlo a mano.")
+    if any(s["estado_civil"] in ("02", "05") for s in declara):
+        st.caption("Quien es casado o conviviente escribe a mano desde cuándo rige su régimen, en «Desde». Con sociedad de gananciales, normalmente es la fecha del matrimonio. "
+                   "Solo va en este formato: SUNAT no la pide en la declaración.")
     salida = io.BytesIO()
     with zipfile.ZipFile(salida, "w", zipfile.ZIP_DEFLATED) as z:
         for s in declara:

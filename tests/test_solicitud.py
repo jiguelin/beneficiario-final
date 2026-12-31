@@ -121,3 +121,15 @@ def test_la_nota_interna_usa_la_uit_del_anio_en_que_vence(recien, hoy):
     nota = solicitud.nota_interna(recien, hoy)
     assert "/01/2027" in nota and "(S/ 28,500)" in nota
     assert "S/" not in solicitud.nota_interna(modelo.nuevo(), date(2040, 1, 1))  # sin la UIT del año no da soles
+
+
+def test_no_pide_la_fecha_del_matrimonio(exp, hoy):
+    """La declaración no la lleva: en el formato la escribe quien firma."""
+    for civil in ("", "02", "05"):
+        for s in exp["socios"]:
+            s.update(estado_civil=civil, regimen="", conyuge="", doc_conyuge="")
+        for todo in (False, True):
+            t = solicitud.mensaje(exp, hoy, solicitud.bloques(exp, hoy, todo))["texto"].lower()
+            assert "fecha del matrimonio" not in t and "fecha de la unión" not in t
+    modelo.agregar_socio(exp, es_empresa=True).update(nombres="FICTICIA DEL SUR SRL", es_residente=False)
+    assert "matrimonio" not in solicitud.mensaje(exp, hoy, solicitud.bloques(exp, hoy))["texto"].lower()
