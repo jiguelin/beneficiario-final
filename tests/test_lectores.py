@@ -43,7 +43,7 @@ def test_reporte_de_errores():
 
 
 @pytest.mark.parametrize("nombre,datos,tipo", [
-    ("dni.jpg", b"x", "escaneo"), ("copia literal.pdf", pdfs.escaneo(), "escaneo"), ("COMPRAS.xlsx", b"x", "tabla_socios"), ("nota.docx", b"x", "sin_uso")])
+    ("dni.jpg", b"x", "escaneo"), ("IMG_0001.HEIC", b"x", "escaneo"), ("copia literal.pdf", pdfs.escaneo(), "escaneo"), ("COMPRAS.xlsx", b"x", "tabla_socios"), ("nota.docx", b"x", "sin_uso")])
 def test_otros(nombre, datos, tipo):
     assert lectores.reconocer(nombre, datos) == tipo
 

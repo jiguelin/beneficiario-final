@@ -110,6 +110,9 @@ class LecturaFallida(Exception):
 # ── Preparar los archivos ─────────────────────────────────────────────────────
 def _foto(datos: bytes) -> dict:
     try:
+        if datos[4:8] == b"ftyp":  # HEIC, las fotos del iPhone
+            import pillow_heif
+            pillow_heif.register_heif_opener()
         imagen = ImageOps.exif_transpose(Image.open(io.BytesIO(datos))).convert("RGB")
     except Exception:
         raise LecturaFallida("No se pudo abrir la foto. Guárdala como JPG o PNG.") from None

@@ -28,7 +28,7 @@ NOMBRES_TIPO = {
     "nota": "Mensaje del cliente", "tabla_socios": "Hoja de socios y acciones", "acta_matrimonio": "Acta de matrimonio",
 }
 
-IMAGENES = (".jpg", ".jpeg", ".png", ".webp")
+IMAGENES = (".jpg", ".jpeg", ".png", ".webp", ".heic", ".heif")
 
 
 # ── Abrir archivos y ZIP ──────────────────────────────────────────────────────

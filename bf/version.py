@@ -1,2 +1,2 @@
 """Se cambia en cada actualización que se sube. Sale en la barra lateral, para saber qué versión está corriendo."""
-VERSION, FECHA = "2.1", "31/12/2026"
+VERSION, FECHA = "2.2", "31/12/2026"

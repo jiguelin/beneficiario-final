@@ -1,3 +1,4 @@
+import base64
 import io
 from types import SimpleNamespace
 
@@ -19,6 +20,17 @@ VACIO = dict(clase="OTRO", archivos=[1], razon_social="", ruc="", pais="", numer
 def documento(**k):
     k["personas"] = [ia.Persona(**{**VACIA, **p}) for p in k.get("personas", [])]
     return ia.Documento(**{**VACIO, **k})
+
+
+def test_lee_las_fotos_del_iphone():
+    pillow_heif = pytest.importorskip("pillow_heif")
+    b = io.BytesIO()
+    pillow_heif.from_pillow(Image.new("RGB", (3000, 2000), "white")).save(b, quality=50)
+    bloque = ia._foto(b.getvalue())["source"]
+    imagen = Image.open(io.BytesIO(base64.b64decode(bloque["data"])))
+    assert bloque["media_type"] == "image/jpeg" and imagen.format == "JPEG" and imagen.size == (1800, 1200)
+    with pytest.raises(ia.LecturaFallida):
+        ia._foto(b.getvalue()[:200])
 
 
 class Cliente:
