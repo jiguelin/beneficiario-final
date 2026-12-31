@@ -16,7 +16,7 @@ import pypdfium2
 
 from .modelo import codigo_pais, nombres_primero, parece_empresa, plano, relacion_cargo, relacion_socio, tipo_empresa
 from .parametros import PARAMETROS
-from .reglas import CASILLAS_710, CORTE_DECLARACIONES, RESTA_621, SUMA_621, a_fecha
+from .reglas import CASILLAS_710, CORTE_DECLARACIONES, RESTA_621, SUMA_621, a_fecha, corta
 
 NOMBRES_TIPO = {
     "ficha_ruc": "Ficha RUC", "reporte": "Reporte tributario", "fv710": "Declaración anual (FV 710)",
@@ -699,7 +699,8 @@ def es_excel_3800(datos: bytes) -> bool:
         return False
 
 
-def _celdas(z: zipfile.ZipFile, hoja: str, textos: list[str], hasta: int) -> dict[str, str]:
+def _celdas(z: zipfile.ZipFile, hoja: str, textos: list[str], hasta: int, estilos: dict[str, str] | None = None) -> dict[str, str]:
+    """Celda → valor. Si se pasa «estilos», anota ahí el número de estilo de cada celda con valor."""
     salida = {}
     for _, el in ET.iterparse(z.open(hoja), events=("end",)):
         if el.tag == N + "row" and el.get("r"):
@@ -711,6 +712,8 @@ def _celdas(z: zipfile.ZipFile, hoja: str, textos: list[str], hasta: int) -> dic
                     (textos[int(v.text)] if tipo == "s" and v is not None else (v.text if v is not None else ""))
                 if valor not in ("", None):
                     salida[c.get("r")] = valor
+                    if estilos is not None:
+                        estilos[c.get("r")] = c.get("s", "")
             el.clear()
     return salida
 
@@ -719,6 +722,18 @@ def _fecha_excel(valor: str) -> str:
     if re.fullmatch(r"\d{4,6}(\.0+)?", valor or ""):
         return (date(1899, 12, 30) + timedelta(int(float(valor)))).isoformat()
     return _iso(valor)
+
+
+def _al_reves(valor: str) -> str:
+    """La otra lectura posible de una fecha que el Excel de SUNAT pudo voltear. Vacío si no hay duda.
+
+    Su macro vuelve a escribir la fecha cierta y la del formato, y Excel las relee como mes/día. Solo quedan como número las que tienen el día 12
+    o menor; las demás quedan como texto y están bien.
+    """
+    if not re.fullmatch(r"\d{4,6}(\.0+)?", valor or ""):
+        return ""
+    f = a_fecha(_fecha_excel(valor))
+    return "" if f.day > 12 or f.day == f.month else date(f.year, f.day, f.month).isoformat()
 
 
 def leer_excel_3800(datos: bytes) -> dict:
@@ -761,6 +776,12 @@ def leer_excel_3800(datos: bytes) -> dict:
                 "acciones": _monto(f["Z"]), "porcentaje": _monto(f["AA"]), "valor_nominal": _monto(f["AB"]), "tipo_acciones": f["AC"],
                 "fecha_cierta": _fecha_excel(f["AD"]), "custodia": f["AE"], "fecha_formato": _fecha_excel(f["AF"]),
             }.items() if v not in ("", None)})
+            for columna, campo, cual, con in (("AD", "fecha_cierta", "fecha cierta", "la escritura"), ("AF", "fecha_formato", "fecha del formato", "el formato firmado")):
+                if otra := _al_reves(f[columna]):
+                    if campo == "fecha_cierta":
+                        p["_via"] = {campo: "sugerida"}  # queda por confirmar
+                    lectura["avisos"].append(f"{f['G'].title()}: la {cual} dice {corta(p[campo])}, pero el Excel de SUNAT a veces cambia el día por el mes "
+                                             f"y podría ser {corta(otra)}. Compárala con {con}.")
             lectura["socios"].append(p)
         else:
             lectura["avisos"].append(f"La fila {r - 7} usa un rol o un tipo de propiedad que esta versión no arma. Revísala a mano.")

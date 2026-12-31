@@ -10,6 +10,7 @@ from .. import impresos, paquete, sesion, ui
 from ..modelo import analizar, anotar_envio, cambios, datos_socio, declarado_en, desde_regimen, es_simplificado, foto, nombre_corto, titulo
 from ..reglas import corta, que_me_toca
 from ..validaciones import alertas_sin_revisar, bloqueos, clave_hallazgo, en_palabras, presentada
+from ..version import VERSION
 
 MIME_ZIP, MIME_XLSM = "application/zip", "application/vnd.ms-excel.sheet.macroEnabled.12"
 MIME_XLSX = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
@@ -96,6 +97,12 @@ def _sin_pendientes(exp: dict, toca: dict, hoy) -> bool:
     return True
 
 
+def _preparado() -> dict | None:
+    """El paquete ya armado. El que quedó de una versión anterior de la app no se entrega: se prepara de nuevo."""
+    listo = st.session_state.get("paquete")
+    return listo if listo and listo.get("version") == VERSION else None
+
+
 def _simplificado(exp: dict, toca: dict, hoy) -> None:
     """Los datos en el mismo orden del formulario web, cada uno con su botón de copiar."""
     st.subheader("2. Llenar el formulario simplificado")
@@ -115,7 +122,7 @@ def _simplificado(exp: dict, toca: dict, hoy) -> None:
                         b.caption("SUNAT también muestra «Unión de Hecho», pero es para convivientes que no se casaron.")
                 else:
                     b.code(valor, language=None, wrap_lines=True)
-    listo = st.session_state.get("paquete")
+    listo = _preparado()
     if listo:
         st.download_button("Descargar la guía, el formato y la hoja de sustento", listo["zip"], listo["nombre"], MIME_ZIP, icon=":material/download:")
     elif st.button("Preparar la carpeta para el archivo de la empresa", icon=":material/folder_zip:", help="La guía, el formato para firmar y la hoja de sustento."):
@@ -127,7 +134,7 @@ def _generar(exp: dict, toca: dict, hoy) -> None:
     st.subheader("2. Archivos para SUNAT")
     if not _sin_pendientes(exp, toca, hoy):
         return
-    listo = st.session_state.get("paquete")
+    listo = _preparado()
     if not listo:
         if st.button("Preparar los archivos", type="primary", icon=":material/folder_zip:"):
             with st.spinner("Llenando el Excel de SUNAT y comprobando celda por celda…"):

@@ -1,6 +1,7 @@
 """Llena el Excel oficial FV 3800 sin tocar sus macros, sus hojas ni sus controles.
 
-El .xlsm es un ZIP de archivos XML. Aquí se cambian solo las celdas de datos, y el resto se copia tal cual.
+El .xlsm es un ZIP de archivos XML. Aquí se cambian solo las celdas de datos, y el resto se copia tal cual. Lo único que se agrega es
+un aviso en la fila 2 de BENEFICIARIOS, vacía en la plantilla y que la macro no lee.
 Los archivos CT y GE los genera el botón de SUNAT, dentro de Excel: esta app no imita ese cifrado.
 """
 from __future__ import annotations
@@ -20,6 +21,16 @@ COLUMNAS = ["C", "D", "E", "F", "G", "H", "I", "J", "K", "L", "M", "N", "O", "P"
 PRIMERA_FILA = 8
 GRIS = "64"  # estilo de las celdas que el Excel de SUNAT bloquea
 BLANCO = "30"  # celda de texto habilitada
+# Las tres fechas van como texto dd/mm/aaaa, en celdas con formato de texto. La macro lee la celda con Trim(.Value) y exige 10 caracteres:
+# una fecha de verdad le llega con el formato corto de Windows, que en el Perú es 5/03/1990, y la rechaza. Además vuelve a escribir AD y AF
+# como texto: si la celda tiene formato de fecha, Excel la entiende como mes/día y la voltea sin avisar cuando el día es 12 o menor.
+FECHAS = ("I", "AD", "AF")
+FECHA_EN_TEXTO = "93"  # estilo de la hoja BENEFICIARIOS: texto, centrado y habilitado
+# La macro pasa el nacimiento a aaaa/mm/dd con el orden de fecha de Windows. En una PC en mes/día/año saldría volteado sin ningún error:
+# por eso el Excel lo advierte junto al botón. TODAY() hace que se calcule de nuevo al abrir.
+ROJO = "20"
+AVISO_REGION = ('IF(MONTH(DATEVALUE("01/02/2000"))+0*TODAY()=2,"","ESTA PC USA LA FECHA COMO MES/DÍA/AÑO. No generes los archivos aquí: '
+                'los nacimientos saldrían con el día y el mes cambiados. Usa una PC con la fecha en día/mes/año.")')
 HOJA_GENERAL, HOJA_BF, TEXTOS = "xl/worksheets/sheet1.xml", "xl/worksheets/sheet2.xml", "xl/sharedStrings.xml"
 
 
@@ -99,10 +110,6 @@ def _poner(xml: str, celda: str, valor, textos: _Textos, estilo: str | None = No
     return xml[:m.start()] + nuevo + xml[m.end():]
 
 
-def _serie(fecha: date) -> int:
-    return (fecha - date(1899, 12, 30)).days
-
-
 def apagadas(fila: dict) -> set[str]:
     """Celdas que el Excel deja en plomo según el rol y las respuestas de la fila."""
     if fila["C"] == "01":
@@ -120,10 +127,16 @@ def apagadas(fila: dict) -> set[str]:
     return gris
 
 
-def _valor_celda(columna: str, valor):
-    if columna == "I":  # la única fecha que el Excel guarda como número
-        return _serie(valor)
+def _valor_celda(valor):
     return valor.strftime("%d/%m/%Y") if isinstance(valor, date) else valor
+
+
+def _con_aviso(xml: str) -> str:
+    formula = html.escape(AVISO_REGION, quote=False)
+    xml, veces = re.subn(r'(<row r="2"[^>]*?)/>', lambda m: f'{m[1]}><c r="C2" s="{ROJO}" t="str"><f>{formula}</f><v></v></c></row>', xml, count=1)
+    if not veces:
+        raise ErrorPlantilla("La fila 2 de la hoja BENEFICIARIOS no está vacía.")
+    return xml
 
 
 def llenar(xlsm: bytes, general: dict, filas: list[dict]) -> bytes:
@@ -154,7 +167,7 @@ def llenar(xlsm: bytes, general: dict, filas: list[dict]) -> bytes:
             raise ErrorPlantilla("La hoja BENEFICIARIOS no tiene suficientes filas.")
         inicio += bloque
     corte = inicio.index(fin)
-    cabeza, resto = inicio[:corte].decode("utf-8"), inicio[corte:]
+    cabeza, resto = _con_aviso(inicio[:corte].decode("utf-8")), inicio[corte:]
     for i, fila in enumerate(filas):
         gris = apagadas(fila)
         for columna in COLUMNAS:
@@ -162,7 +175,7 @@ def llenar(xlsm: bytes, general: dict, filas: list[dict]) -> bytes:
             if columna in gris:
                 cabeza = _poner(cabeza, celda, "", textos, GRIS)
             elif fila.get(columna) not in (None, ""):
-                cabeza = _poner(cabeza, celda, _valor_celda(columna, fila[columna]), textos)
+                cabeza = _poner(cabeza, celda, _valor_celda(fila[columna]), textos, FECHA_EN_TEXTO if columna in FECHAS else None)
 
     controles = {f"xl/ctrlProps/ctrlProp{n}.xml": v for n, v in zip((1, 2, 3, 4), listas.values())}
     destino = io.BytesIO()
@@ -196,7 +209,8 @@ def comprobar(xlsm: bytes, general: dict, filas: list[dict]) -> None:
     hojas = _hojas(z)
     textos = ["".join(t.text or "" for t in si.iter(N + "t")) for si in ET.fromstring(z.read(TEXTOS)).findall(N + "si")]
     g = _celdas(z, hojas["DATOS GENERALES"], textos, 26)
-    b = _celdas(z, hojas["BENEFICIARIOS"], textos, PRIMERA_FILA + len(filas) + 1)
+    estilos: dict[str, str] = {}
+    b = _celdas(z, hojas["BENEFICIARIOS"], textos, PRIMERA_FILA + len(filas) + 1, estilos)
     anio, mes = partes(general["periodo"])
     esperado = {"F12": general["ruc"], "D13": str(anio - 2018), "G13": str(mes), "F18": _limpio(general["razon_social"]),
                 "F20": general["celular"], "F21": _limpio(general["correo"]), "D22": "1" if general.get("complementarios") else "2", "D23": "1" if general.get("rectifica") else "2"}
@@ -206,10 +220,11 @@ def comprobar(xlsm: bytes, general: dict, filas: list[dict]) -> None:
     for i, fila in enumerate(filas):
         gris = apagadas(fila)
         for columna in COLUMNAS:
-            valor = "" if columna in gris else fila.get(columna)
-            valor = "" if valor in (None, "") else str(_valor_celda(columna, valor))
-            if b.get(f"{columna}{PRIMERA_FILA + i}", "") != _limpio(valor):
-                malas.append(f"{columna}{PRIMERA_FILA + i}")
+            celda, valor = f"{columna}{PRIMERA_FILA + i}", "" if columna in gris else fila.get(columna)
+            valor = "" if valor in (None, "") else str(_valor_celda(valor))
+            fecha_mala = columna in FECHAS and valor and not (estilos.get(celda) == FECHA_EN_TEXTO and re.fullmatch(r"\d\d/\d\d/\d{4}", valor))
+            if b.get(celda, "") != _limpio(valor) or fecha_mala:
+                malas.append(celda)
     siguiente = PRIMERA_FILA + len(filas)
     malas += [k for k in b if re.fullmatch(rf"[C-Z]{siguiente}|A[A-F]{siguiente}", k)]
     if malas:

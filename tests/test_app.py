@@ -79,6 +79,10 @@ def test_ejemplo_completo_hasta_el_paquete(app):
     abrir(app, app.session_state["exp"], "Archivos")
     boton(app, "Preparar los archivos").click().run()
     assert not app.exception and app.session_state["paquete"]["excel"]
+    assert not [b for b in app.button if "Preparar los archivos" in b.label]
+    app.session_state["paquete"]["version"] = "2.4"  # lo armó una versión anterior de la app: no se entrega
+    app.run()
+    assert not app.exception and boton(app, "Preparar los archivos")
     assert not app.session_state["memoria"].datos  # el ejemplo no se guarda
 
 

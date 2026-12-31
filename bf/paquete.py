@@ -12,6 +12,7 @@ from .modelo import analizar, datos_socio, es_simplificado, filas, fmt, lleva_ca
 from .parametros import CATALOGOS
 from .reglas import que_me_toca
 from .validaciones import alertas_sin_revisar, bloqueos, clave_hallazgo, revisar
+from .version import VERSION
 
 CARPETA_EXCEL = "1 Excel de SUNAT/FV3800UtilitarioExcel"
 
@@ -64,9 +65,10 @@ def pasos_sol(exp: dict, periodo: str) -> list[str]:
 
 PASOS_EXCEL = [
     "Antes de extraer: clic derecho en este ZIP, Propiedades, marca «Desbloquear» y acepta. Si no aparece esa casilla, sigue.",
-    "Extrae todo el ZIP en una carpeta de una PC con Windows y Excel.",
+    "Extrae todo el ZIP en una carpeta de una PC con Windows y Excel. Windows debe usar la fecha como día/mes/año: "
+    "si no, la hoja BENEFICIARIOS muestra un aviso en rojo y hay que hacerlo en otra PC.",
     "Abre el Excel de la carpeta «1 Excel de SUNAT». Si Excel lo pide, presiona «Habilitar edición» y «Habilitar contenido».",
-    "En la hoja BENEFICIARIOS mira que los datos estén bien y presiona «Generar Archivos Planos».",
+    "En la hoja BENEFICIARIOS mira los datos. Si algo está mal, corrígelo en la app y descarga el Excel de nuevo. Si todo está bien, presiona «Generar Archivos Planos».",
     "Si aparece un error de ruta o de aesshell, mueve la carpeta fuera de OneDrive, por ejemplo a C:\\FV3800, y repite.",
     "En la misma carpeta aparecen dos ZIP: uno dice _CT_ y el otro _GE_. Si aparece un archivo de ERRORES, súbelo a esta app para ver qué corregir.",
 ]
@@ -142,7 +144,7 @@ def armar(exp: dict, autor: str, hoy: date) -> dict:
                 quien = nombre_seguro(datos_socio(exp, a["socio"])["nombres"].title())
                 z.writestr(f"{base}/2 Formatos para firmar/Formato - {quien}.pdf", impresos.formato_bf(exp, a["socio"]))
         z.writestr(f"{base}/3 Sustento/Hoja de sustento.pdf", impresos.hoja_sustento(exp, toca, revisadas, autor, hoy))
-    return {"nombre": f"{base}.zip", "zip": salida.getvalue(), "excel": excel, "cadena": cadena, "nombre_cadena": excel_cadena.nombre(exp, periodo), "periodo": periodo}
+    return {"nombre": f"{base}.zip", "zip": salida.getvalue(), "excel": excel, "cadena": cadena, "nombre_cadena": excel_cadena.nombre(exp, periodo), "periodo": periodo, "version": VERSION}
 
 
 # ── Antes de subir a SOL ──────────────────────────────────────────────────────

@@ -64,6 +64,8 @@ No cubre a beneficiarios por control o por puesto administrativo superior, manda
 
 **Lo que el cliente responde por mensaje** se puede subir como .txt o pegar en «Documentos». La fecha de matrimonio se lee sin IA y va solo en el formato que se firma ante notario, en «Desde»; si el mensaje trae más datos, lo lee Claude. Si no queda claro de quién es un dato, la app lo pregunta.
 
+**Las fechas van en el Excel como texto dd/mm/aaaa,** en celdas con formato de texto. Si van como fecha, la macro de SUNAT las lee con el formato corto de Windows (5/03/1990) y las rechaza, o cambia el día por el mes. Por eso conviene corregir los datos en la app y no en el Excel.
+
 SUNAT cifra los archivos CT y GE con su propio programa. La app no lo imita: esos archivos los genera el botón del Excel oficial, en una PC con Windows.
 
 ## Datos personales
