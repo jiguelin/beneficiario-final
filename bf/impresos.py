@@ -273,7 +273,7 @@ def hoja_sustento(exp: dict, toca: dict, alertas: list[dict], autor: str, hoy: d
                              "la fecha cierta y la custodia de esas acciones.")
         if s in falta_su_firma(exp):
             criterios.append(f"{nombre_corto(exp, s)} aún no entregaba su formato firmado. Se consignó la fecha de la comunicación, {corta(s['fecha_comunicado'])}, "
-                             "que el Excel de SUNAT admite en esa columna. Conservar el cargo de recepción.")
+                             "que el Excel de SUNAT admite en esa columna. Conservar la constancia de esa comunicación.")
         if a["califica"] and s["estado_civil"] in ("02", "05") and s["doc_conyuge"] and not s["sin_acciones"] and not pareja_es_socia(exp, s) \
                 and not pareja_declarada(exp, s):
             criterios.append(f"La pareja de {datos_socio(exp, s)['nombres'].title()} no tiene acciones a su nombre. Se consigna su documento y el régimen "

@@ -6,7 +6,10 @@ from collections.abc import Callable
 from datetime import date
 
 from . import lectores
-from .modelo import anotar_buen_contribuyente, declarado_en, empresa_socia_de, foto, fusionar, iguales, olvidar_porcentajes, relacionar_datos
+from .modelo import (ETIQUETAS, anotar_buen_contribuyente, buscar_socio, datos_socio, declarado_en, empresa_socia_de, foto, fusionar, iguales, nombre_corto,
+                     olvidar_porcentajes, relacionar_datos)
+from .reglas import corta
+from .validaciones import estado
 
 # Primero los documentos con los datos más completos y vigentes. La copia literal va al final: muestra a los fundadores.
 PRIORIDAD = ["excel_3800", "ficha_ruc", "matricula", "reporte", "fv710", "fv621", "envio_3800", "archivo_sunat", "formato_bf",
@@ -86,7 +89,14 @@ def aplicar(exp: dict, leidos: list[dict]) -> list[dict]:
         if lectura["tipo"] in SIN_DATOS or x["huella"] in conocidos:
             continue
         nombre = _nombre_unico(exp, x["nombre"], x["carpeta"])
+        presentada = lectura["tipo"] == "formato_bf" and estado(exp, date.today())["clave"] == "presentado"
+        firmas = _formato_firmado(exp, lectura, presentada) if lectura["tipo"] == "formato_bf" else []
         tomado = fusionar(exp, lectura, nombre)
+        if firmas:
+            tomado = firmas
+            if presentada:  # no queda nada por confirmar
+                for s in exp["socios"]:
+                    s["pendientes"] = [c for c in s["pendientes"] if c != "fecha_formato"]
         juntos[nombre] = _personas_con(x, leidos)
         entrada = {"nombre": nombre, "tipo": lectura["tipo"], "via": lectura.get("via", ""), "tomado": tomado,
                    "avisos": list(lectura.get("avisos", [])), "errores": lectura.get("errores", []),
@@ -99,6 +109,47 @@ def aplicar(exp: dict, leidos: list[dict]) -> list[dict]:
     for orden in {(x["lectura"].get("constancia") or {}).get("orden") for x in leidos} - {None, ""}:
         _ya_declaro(exp, orden)
     return anotados
+
+
+COMPARA = ("num_doc", "nombres", "nacimiento", "domicilio", "estado_civil", "doc_conyuge", "regimen", "acciones")
+
+
+def _formato_firmado(exp: dict, lectura: dict, presentada: bool) -> list[str]:
+    """El escaneo del formato: cierra el pendiente solo si se ve la firma certificada y su fecha. Devuelve lo que se anotó de cada socio.
+
+    Si la empresa ya presentó, no toca lo declarado: si el formato dice otra cosa, lo avisa.
+    """
+    firma, hoy, anotado = lectura.get("firma") or {}, date.today().isoformat(), []
+    avisos = lectura.setdefault("avisos", [])
+    for p in lectura.get("personas") or []:
+        fecha = firma.get("fecha") or p.get("fecha_formato", "")
+        p.pop("fecha_formato", None)
+        vale = bool(firma.get("certificada") and fecha and fecha <= hoy)
+        s = buscar_socio(exp, p.get("num_doc", ""), p.get("nombres", ""))
+        if s:
+            quien, d = nombre_corto(exp, s), {**s, **datos_socio(exp, s)}
+            if presentada:
+                for campo in COMPARA:
+                    if p.get(campo) and d.get(campo) and not iguales(campo, d[campo], p[campo]):
+                        avisos.append(f"{quien}: el formato no coincide con lo que está en la app en {ETIQUETAS[campo].lower()}. Compáralo. Si lo correcto es lo del formato, usa «Había un error».")
+                for campo in set(p) - {"num_doc", "nombres"}:
+                    del p[campo]
+                p["num_doc"], p["nombres"] = d["num_doc"], d["nombres"]
+            if vale:
+                anotado.append(f"formato firmado de {quien}, del {corta(fecha)}")
+            else:
+                anotado.append(f"formato de {quien}, que sigue pendiente")
+                avisos.append(f"{quien}: " + ("la firma está certificada, pero no se lee bien la fecha. " if firma.get("certificada") else "no se ve la firma certificada por el notario. ") +
+                              "Si está bien, escribe la fecha en que lo entregó.")
+            if vale and s["fecha_formato"] >= fecha:
+                vale = False  # la fecha en que lo entregó, que es igual o posterior a la del notario, ya está anotada
+            elif vale:
+                s["fecha_formato"] = ""
+        if vale:
+            p["fecha_formato"] = fecha
+    if presentada and anotado:
+        lectura["empresa"] = {}
+    return anotado
 
 
 def _personas_con(x: dict, leidos: list[dict]) -> list[dict]:

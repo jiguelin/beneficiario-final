@@ -14,7 +14,7 @@ VACIA = dict(papel="OTRO", nombres="", apellidos="", tipo_documento="NO FIGURA",
              estado_civil="NO FIGURA", nombre_conyuge="", documento_conyuge="", domicilio="", correo="", telefono="", cargo="", acciones=0, porcentaje=0,
              valor_nominal=0, fecha_cierta="", fecha_formato="", datos_dudosos=[], es_empresa=False, regimen_patrimonial="NO FIGURA", fecha_matrimonio="")
 VACIO = dict(clase="OTRO", archivos=[1], razon_social="", ruc="", pais="", numero_tributario_extranjero="", domicilio_empresa="", capital=0, personas=[], cambios_posteriores=[], numero_orden="", periodo="",
-             fecha_presentacion="", archivos_recibidos=[])
+             fecha_presentacion="", archivos_recibidos=[], firma_certificada=False, fecha_certificacion="")
 
 
 def documento(**k):

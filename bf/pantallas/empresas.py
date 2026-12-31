@@ -46,22 +46,25 @@ def mostrar() -> None:
         _respaldo(filas)
         return
 
+    por_firmar = {f["id"]: len(falta_su_firma(f["datos"])) if estados[f["id"]]["clave"] == "presentado" else 0 for f in filas}
     vencidas = sum(r["clave"] in ("falta", "alertas", "listo") and r["dias"] is not None and r["dias"] < 0 and r["tipo"] != "rectificatoria" for r in estados.values())
     cifras = (("Empresas", len(filas)), ("Vencidas sin presentar", vencidas),
               ("Listas para generar", sum(r["clave"] in ("listo", "alertas") for r in estados.values())),
-              ("Presentadas", sum(r["clave"] == "presentado" for r in estados.values())))
+              ("Presentadas", sum(r["clave"] == "presentado" for r in estados.values())), ("Formatos por recibir", sum(por_firmar.values())))
     with st.container(key="cifras"):
-        for col, (rotulo, valor) in zip(st.columns(4), cifras):
+        for col, (rotulo, valor) in zip(st.columns(len(cifras)), cifras):
             col.metric(rotulo, valor, border=True)
 
     buscar, filtro = st.columns([1, 2.2], vertical_alignment="bottom")
     texto = buscar.text_input("Buscar", placeholder="Nombre o RUC", key="buscar").strip().lower()
     cuantos = {c: sum(r["clave"] == c for r in estados.values()) for c in ESTADOS}
-    elegidos = filtro.pills("Estado", [c for c in ESTADOS if cuantos[c]], format_func=lambda c: f"{ESTADOS[c]} ({cuantos[c]})", selection_mode="multi", key="filtro")
+    cuantos["firma"] = sum(bool(n) for n in por_firmar.values())  # siguen presentadas: es solo seguimiento
+    rotulos = {**ESTADOS, "firma": "Falta un formato firmado"}
+    elegidos = filtro.pills("Estado", [c for c in rotulos if cuantos[c]], format_func=lambda c: f"{rotulos[c]} ({cuantos[c]})", selection_mode="multi", key="filtro")
     prioridad = {"falta": 0, "alertas": 0, "listo": 0, "espera": 1, "presentado": 2, "nada": 3}
     visibles = [f for f in filas if (not texto or texto in titulo(f["datos"]).lower() or texto in f["datos"]["empresa"]["ruc"])
-                and (not elegidos or estados[f["id"]]["clave"] in elegidos)]
-    visibles.sort(key=lambda f: (prioridad[estados[f["id"]]["clave"]], estados[f["id"]]["vence"] or date.max, titulo(f["datos"]).lower()))
+                and (not elegidos or estados[f["id"]]["clave"] in elegidos or "firma" in elegidos and por_firmar[f["id"]])]
+    visibles.sort(key=lambda f: (prioridad[estados[f["id"]]["clave"]], not por_firmar[f["id"]], estados[f["id"]]["vence"] or date.max, titulo(f["datos"]).lower()))
     if not visibles:
         st.write("Ninguna empresa coincide con la búsqueda.")
         return
@@ -69,11 +72,11 @@ def mostrar() -> None:
     tabla = pd.DataFrame([{
         "Empresa": titulo(f["datos"]), "RUC": f["datos"]["empresa"]["ruc"], "Periodo": estados[f["id"]]["periodo"],
         "Vence": corta(estados[f["id"]]["vence"]), "Plazo": _plazo(estados[f["id"]]),
-        "Estado": ESTADOS[estados[f["id"]]["clave"]] + (f" ({estados[f['id']]['faltan']})" if estados[f["id"]]["clave"] == "falta" else "") +
-                  (", falta un formato firmado" if estados[f["id"]]["clave"] == "presentado" and falta_su_firma(f["datos"]) else ""),
+        "Estado": ESTADOS[estados[f["id"]]["clave"]] + (f" ({estados[f['id']]['faltan']})" if estados[f["id"]]["clave"] == "falta" else ""),
+        **({"Formatos": f"Falta{'n' if por_firmar[f['id']] != 1 else ''} {por_firmar[f['id']]}" if por_firmar[f["id"]] else ""} if any(por_firmar.values()) else {}),
         **{k: v(f) for k, v in con_autor.items()}} for f in visibles])
     evento = st.dataframe(tabla, hide_index=True, on_select="rerun", selection_mode="single-row", key=f"tabla.{st.session_state.get('vuelta', 0)}",
-                          column_config={"Empresa": st.column_config.TextColumn(width="large")})
+                          column_config={"Empresa": st.column_config.TextColumn(width="medium")})
     st.caption("Marca una fila para abrir la empresa.")
     if evento.selection.rows:
         elegida = visibles[evento.selection.rows[0]]["id"]

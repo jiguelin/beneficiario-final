@@ -8,9 +8,10 @@ import streamlit as st
 
 from .. import impresos, paquete, sesion, ui
 from ..modelo import analizar, anotar_envio, cambios, datos_socio, declarado_en, desde_regimen, es_simplificado, falta_su_firma, foto, nombre_corto, titulo
-from ..reglas import corta, que_me_toca
+from ..reglas import a_fecha, corta, que_me_toca
 from ..validaciones import alertas_sin_revisar, bloqueos, clave_hallazgo, en_palabras, presentada
 from ..version import VERSION
+from . import documentos
 
 MIME_ZIP, MIME_XLSM = "application/zip", "application/vnd.ms-excel.sheet.macroEnabled.12"
 MIME_XLSX = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
@@ -49,13 +50,20 @@ def mostrar() -> None:
 
 
 def _por_firmar(exp: dict) -> None:
-    """Declaración presentada con la fecha de la comunicación: queda pendiente recibir el formato firmado."""
+    """Declaración presentada con la fecha de la comunicación: seguimiento de los formatos firmados. No cambia que ya esté presentada."""
+    documentos.mostrar_resultado()
+    if recibidos := [f"{nombre_corto(exp, a['socio'])} ({corta(a['socio']['fecha_formato'])})" for a in analizar(exp)
+                     if a["califica"] and a["socio"]["fecha_comunicado"] and a["socio"]["fecha_formato"]]:
+        st.markdown(f":green[:material/check_circle:] Formato firmado recibido: {ui.md(', '.join(recibidos))}.")
     if not (faltan := falta_su_firma(exp)):
         return
     with st.container(border=True):
-        st.markdown(":orange[:material/draw:] **Falta recibir el formato firmado.** Anota la fecha cuando lo entreguen. No hay que volver a declarar por eso.")
+        st.markdown(":orange[:material/draw:] **Falta recibir el formato firmado.** La declaración ya está presentada: esto es solo seguimiento.")
+        documentos.subir(True, "Sube el escaneo del formato legalizado, y la app anota la fecha")
         for s in faltan:
-            ui.fecha(s["id"], "fecha_formato", f"{nombre_corto(exp, s)}, comunicado el {corta(s['fecha_comunicado'])}")
+            dias = (sesion.hoy() - a_fecha(s["fecha_comunicado"])).days
+            ui.fecha(s["id"], "fecha_formato", f"{nombre_corto(exp, s)}, comunicado el {corta(s['fecha_comunicado'])}" + (f", hace {dias} día{'s' if dias != 1 else ''}" if dias > 0 else ""))
+        st.caption("También puedes escribir la fecha a mano. La app no guarda el archivo: conserva el escaneo y el original en la carpeta de la empresa.")
 
 
 # ── 1. Formatos para firmar ───────────────────────────────────────────────────
@@ -70,8 +78,8 @@ def _formatos(exp: dict) -> None:
     fuera = " o, si está fuera del Perú, en el consulado peruano," if any(not datos_socio(exp, s)["es_residente"] for s in declara) else ""
     st.write(f"Cada beneficiario firma el suyo ante notario{fuera} y lo entrega a la empresa. {fecha} Lo que falte sale en blanco para llenarlo a mano.")
     if sin_firma and not simple:
-        st.info("**¿Todavía no firman?** Puedes declarar antes. Entrégales la comunicación que viene en esta descarga, haz que firmen el cargo con la fecha del día "
-                "y escribe esa fecha en «Revisión», en «Se le comunicó por escrito». El formato firmado se pide igual y se guarda después.", icon=":material/mail:")
+        st.info("**¿Todavía no firman?** Puedes declarar antes. Pídeles el formato por escrito y pon esa fecha en «Revisión», en «Se le comunicó por escrito». "
+                "En esta descarga viene la carta con su cargo; si lo haces por WhatsApp, guarda la captura con su conformidad. El formato firmado se pide igual y se guarda después.", icon=":material/mail:")
     if sin_fecha := [nombre_corto(exp, s) for s in declara if s["estado_civil"] in ("02", "05") and not desde_regimen(exp, s)]:
         st.caption(ui.md(f"Sin fecha de matrimonio o de unión de hecho: {', '.join(sin_fecha)}. Si te la dieron, súbela en «Documentos» o escríbela en «Revisión». "
                          "Si no, la escriben a mano en «Desde» antes de firmar. Solo va en este formato: SUNAT no la pide en la declaración."))

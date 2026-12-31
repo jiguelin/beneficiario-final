@@ -73,6 +73,9 @@ class Documento(BaseModel):
     periodo: str = Field(description="Solo en el envío del formulario 3800: aaaa/mm. Vacío si no figura.")
     fecha_presentacion: str = Field(description="Solo en el envío del formulario 3800: dd/mm/aaaa. Vacío si no figura.")
     archivos_recibidos: list[str] = Field(description="Solo en el envío del formulario 3800: nombres de los archivos recepcionados.")
+    firma_certificada: bool = Field(description="Solo en el formato del beneficiario final: true si se ve la firma del beneficiario y, además, el sello o la "
+                                                "certificación del notario o del cónsul. false si falta algo de eso o en otro documento.")
+    fecha_certificacion: str = Field(description="Solo en el formato del beneficiario final: dd/mm/aaaa en que el notario o cónsul certificó la firma. Vacío si no se lee.")
 
 
 class Lectura(BaseModel):
@@ -282,6 +285,8 @@ def convertir(d: Documento) -> dict:
     if tipo == "nota":
         _mensaje(d, lectura)
         return lectura
+    if tipo == "formato_bf":
+        lectura["firma"] = {"certificada": d.firma_certificada, "fecha": _iso(d.fecha_certificacion)}
     if tipo in ("dni", "formato_bf"):
         lectura["personas"] = [_persona(p) for p in d.personas if p.papel != "CONYUGE"]
         return lectura

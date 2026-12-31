@@ -43,8 +43,8 @@ EXPLICA = {
     "fecha_cierta": "La fecha de la escritura pública o del documento notarial que prueba la propiedad. No siempre es la de inscripción en SUNARP.",
     "tipo_acciones": "SUNAT pregunta si dan derecho a voto. No pregunta si son comunes o preferentes.",
     "formato": "Hoja que cada beneficiario firma ante notario. La guarda la empresa; no se sube a SUNAT.",
-    "comunicado": "Úsala si todavía no firma. Es el día en que la empresa le entregó la carta que le pide su formato, con cargo de recepción. "
-                  "La carta sale en «Archivos». No la pongas si aún no se la entregan.",
+    "comunicado": "Úsala si todavía no firma. Es el día en que la empresa le pidió por escrito su formato. Lo más seguro es la carta con cargo "
+                  "que sale en «Archivos». Si fue por WhatsApp, guarda la captura con su conformidad.",
     "anual": "No. Se presenta una vez y se repite solo si algo cambia.",
     "custodia": "País donde están guardadas las acciones o el libro de matrícula.",
     "union": "Convivientes sin casarse: pareja estable, sin impedimento para casarse y con dos años continuos o más juntos. "

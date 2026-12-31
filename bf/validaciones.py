@@ -203,7 +203,7 @@ def _socios(h: Hallazgos, exp: dict, periodo: str | None, hoy: date) -> None:
             if f and cierta and f < cierta and a_fecha(fecha_que_va(s)) == f:
                 h.revisar(s["id"], f"{cual} tiene fecha {corta(f)}, antes de la fecha cierta ({corta(cierta)}).", campo)
         if s in falta_su_firma(exp):
-            h.nota(s["id"], f"{quien} todavía no entrega su formato firmado. Se declara con la fecha de la comunicación ({corta(s['fecha_comunicado'])}). Guarda el cargo que firmó.")
+            h.nota(s["id"], f"{quien} todavía no entrega su formato firmado. Se declara con la fecha de la comunicación ({corta(s['fecha_comunicado'])}). Guarda el cargo o la captura con su conformidad.")
         if a["total"] < MINIMO and s["parientes"] and all(p["relacion"] in FUERA_DE_LISTA for p in s["parientes"]):
             h.revisar(s["id"], f"{quien} llega a 10% sumando a sus parientes, pero la lista de SUNAT no trae ese vínculo "
                                f"({nombre_parentesco(s['parientes'][0]['relacion']).lower()}). El Excel sale solo con su propiedad directa. Consulta a SUNAT cómo indicarlo.")

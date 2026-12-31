@@ -1,14 +1,16 @@
 """Declarar cuando el beneficiario aún no firma: vale la fecha de la comunicación. Todo inventado."""
+import copy
 import io
 import zipfile
 
 import pdfplumber
 from test_app import abrir, app, boton  # noqa: F401
+from test_ia import documento
 
-from bf import impresos, lectores, paquete
+from bf import carga, ia, impresos, lectores, paquete
 from bf.modelo import al_dia, falta_su_firma, filas, fusionar
 from bf.reglas import a_fecha, que_me_toca
-from bf.validaciones import bloqueos, revisar
+from bf.validaciones import bloqueos, estado, revisar
 
 
 def sin_firma(exp, comunicado="2026-10-19"):
@@ -64,3 +66,48 @@ def test_despues_de_presentar_recuerda_lo_que_falta_firmar(app, exp):  # noqa: F
     fechas[0].set_value(a_fecha("2026-10-25")).run()
     assert not app.exception and len(falta_su_firma(app.session_state["exp"])) == 1
     assert any("Falta recibir el formato firmado" in m.value for m in app.markdown)
+
+
+def escaneo(certificada=True, fecha="25/10/2026", huella="f1", **mas):
+    persona = dict(papel="TITULAR DEL DOCUMENTO", nombres="LUIS", apellidos="EJEMPLO MUESTRA", tipo_documento="DNI", numero_documento="70000002", **mas)
+    lectura = ia.convertir(documento(clase="FORMATO DEL BENEFICIARIO FINAL", firma_certificada=certificada, fecha_certificacion=fecha, personas=[persona]))
+    return {"nombre": "formato.pdf", "carpeta": "", "huella": huella, "lectura": lectura}
+
+
+def presentado(exp):
+    exp["historial"] = [{"orden": "998877", "periodo": "2026/09", "fecha": "2026-10-20"}]
+    return sin_firma(exp)
+
+
+def luis(exp):
+    return next(s for s in exp["socios"] if not s["es_rep"])
+
+
+def test_el_escaneo_legalizado_cierra_el_pendiente_y_no_toca_lo_declarado(exp, hoy):
+    presentado(exp)
+    antes = copy.deepcopy({k: v for k, v in luis(exp).items() if k not in ("fecha_formato", "origen")})
+    d, = carga.aplicar(exp, [escaneo(domicilio="JR. OTRO LUGAR 999, CUSCO", acciones=1)])
+    assert luis(exp)["fecha_formato"] == "2026-10-25" and len(falta_su_firma(exp)) == 1
+    assert {k: v for k, v in luis(exp).items() if k not in ("fecha_formato", "origen")} == antes and not exp["conflictos"]
+    assert "formato firmado de" in d["tomado"][0] and any("domicilio" in a for a in d["avisos"]) and estado(exp, hoy)["clave"] == "presentado"
+
+
+def test_sin_certificacion_o_sin_fecha_sigue_pendiente(exp):
+    presentado(exp)
+    uno, = carga.aplicar(exp, [escaneo(certificada=False)])
+    dos, = carga.aplicar(exp, [escaneo(fecha="", huella="f2")])
+    assert len(falta_su_firma(exp)) == 2 and "no se ve la firma certificada" in uno["avisos"][-1] and "no se lee bien la fecha" in dos["avisos"][-1]
+
+
+def test_no_pisa_la_fecha_de_entrega_escrita_a_mano(exp):
+    presentado(exp)
+    luis(exp)["fecha_formato"] = "2026-10-28"
+    carga.aplicar(exp, [escaneo()])
+    assert luis(exp)["fecha_formato"] == "2026-10-28" and not exp["conflictos"]
+
+
+def test_antes_de_presentar_el_formato_tambien_completa_los_datos(exp):
+    sin_firma(exp)
+    luis(exp)["telefono"] = ""
+    carga.aplicar(exp, [escaneo(telefono="900000555")])
+    assert luis(exp)["telefono"] == "900000555" and luis(exp)["fecha_formato"] == "2026-10-25"
