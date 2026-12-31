@@ -115,6 +115,7 @@ def leeme(exp: dict, periodo: str) -> str:
     lineas += ["EN SUNAT OPERACIONES EN LÍNEA"] + [f"{i}. {p}" for i, p in enumerate(pasos_sol(exp, periodo), 1)]
     lineas += ["", "PARA EL ARCHIVO DE LA EMPRESA",
                "Cada beneficiario firma su formato (carpeta «2 Formatos para firmar») con certificación notarial o consular.",
+               "Si alguien aún no firma, entrégale su comunicación y haz que firme el cargo. Cuando devuelva el formato, anota la fecha en la app.",
                "Los formatos y la hoja de sustento se guardan en la empresa; no se envían a SUNAT."]
     return "\r\n".join(lineas) + "\r\n"
 
@@ -143,6 +144,8 @@ def armar(exp: dict, autor: str, hoy: date) -> dict:
             if a["califica"]:
                 quien = nombre_seguro(datos_socio(exp, a["socio"])["nombres"].title())
                 z.writestr(f"{base}/2 Formatos para firmar/Formato - {quien}.pdf", impresos.formato_bf(exp, a["socio"]))
+                if not a["socio"]["fecha_formato"]:
+                    z.writestr(f"{base}/2 Formatos para firmar/Comunicación - {quien}.pdf", impresos.comunicacion(exp, a["socio"]))
         z.writestr(f"{base}/3 Sustento/Hoja de sustento.pdf", impresos.hoja_sustento(exp, toca, revisadas, autor, hoy))
     return {"nombre": f"{base}.zip", "zip": salida.getvalue(), "excel": excel, "cadena": cadena, "nombre_cadena": excel_cadena.nombre(exp, periodo), "periodo": periodo, "version": VERSION}
 

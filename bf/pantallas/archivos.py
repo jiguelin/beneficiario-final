@@ -7,7 +7,7 @@ import zipfile
 import streamlit as st
 
 from .. import impresos, paquete, sesion, ui
-from ..modelo import analizar, anotar_envio, cambios, datos_socio, declarado_en, desde_regimen, es_simplificado, foto, nombre_corto, titulo
+from ..modelo import analizar, anotar_envio, cambios, datos_socio, declarado_en, desde_regimen, es_simplificado, falta_su_firma, foto, nombre_corto, titulo
 from ..reglas import corta, que_me_toca
 from ..validaciones import alertas_sin_revisar, bloqueos, clave_hallazgo, en_palabras, presentada
 from ..version import VERSION
@@ -23,6 +23,7 @@ def mostrar() -> None:
         ultimo = exp["historial"][-1]
         ui.tarjeta(ui.VERDE, "Presentado", [f"Periodo {ultimo.get('periodo') or 'sin dato'}, N.° de orden {ultimo.get('orden') or 'sin dato'}"
                                             f"{', el ' + corta(ultimo['fecha']) if ultimo.get('fecha') else ''}.", "No tienes que presentar nada más, salvo que algo cambie o tenga un error."])
+        _por_firmar(exp)
         siguiente(exp, ultimo)
         return
     if toca["nada"]:
@@ -31,6 +32,7 @@ def mostrar() -> None:
     if toca["periodo"] and (enviado := presentada(exp, toca)):
         ui.tarjeta(ui.VERDE, "Presentado", [f"Periodo {enviado['periodo']}, N.° de orden {enviado.get('orden') or 'sin dato'}"
                                             f"{', el ' + corta(enviado['fecha']) if enviado.get('fecha') else ''}."])
+        _por_firmar(exp)
         siguiente(exp, enviado)
         if not st.toggle("Ver los archivos de esta declaración"):
             return
@@ -46,6 +48,16 @@ def mostrar() -> None:
         _constancia(exp, toca, 3 if simple else 4)
 
 
+def _por_firmar(exp: dict) -> None:
+    """Declaración presentada con la fecha de la comunicación: queda pendiente recibir el formato firmado."""
+    if not (faltan := falta_su_firma(exp)):
+        return
+    with st.container(border=True):
+        st.markdown(":orange[:material/draw:] **Falta recibir el formato firmado.** Anota la fecha cuando lo entreguen. No hay que volver a declarar por eso.")
+        for s in faltan:
+            ui.fecha(s["id"], "fecha_formato", f"{nombre_corto(exp, s)}, comunicado el {corta(s['fecha_comunicado'])}")
+
+
 # ── 1. Formatos para firmar ───────────────────────────────────────────────────
 def _formatos(exp: dict) -> None:
     st.subheader("1. Formatos para firmar")
@@ -53,9 +65,13 @@ def _formatos(exp: dict) -> None:
     if not declara:
         st.write("Cuando haya socios con su porcentaje, aquí salen los formatos para que los firmen.")
         return
-    fecha = "No se sube a SUNAT." if es_simplificado(exp) else "Esa fecha va en la declaración."
+    simple, sin_firma = es_simplificado(exp), [s for s in declara if not s["fecha_formato"]]
+    fecha = "No se sube a SUNAT." if simple else "Esa fecha va en la declaración."
     fuera = " o, si está fuera del Perú, en el consulado peruano," if any(not datos_socio(exp, s)["es_residente"] for s in declara) else ""
     st.write(f"Cada beneficiario firma el suyo ante notario{fuera} y lo entrega a la empresa. {fecha} Lo que falte sale en blanco para llenarlo a mano.")
+    if sin_firma and not simple:
+        st.info("**¿Todavía no firman?** Puedes declarar antes. Entrégales la comunicación que viene en esta descarga, haz que firmen el cargo con la fecha del día "
+                "y escribe esa fecha en «Revisión», en «Se le comunicó por escrito». El formato firmado se pide igual y se guarda después.", icon=":material/mail:")
     if sin_fecha := [nombre_corto(exp, s) for s in declara if s["estado_civil"] in ("02", "05") and not desde_regimen(exp, s)]:
         st.caption(ui.md(f"Sin fecha de matrimonio o de unión de hecho: {', '.join(sin_fecha)}. Si te la dieron, súbela en «Documentos» o escríbela en «Revisión». "
                          "Si no, la escriben a mano en «Desde» antes de firmar. Solo va en este formato: SUNAT no la pide en la declaración."))
@@ -63,7 +79,10 @@ def _formatos(exp: dict) -> None:
     with zipfile.ZipFile(salida, "w", zipfile.ZIP_DEFLATED) as z:
         for s in declara:
             z.writestr(f"Formato - {paquete.nombre_seguro(datos_socio(exp, s)['nombres'].title() or 'Socio')}.pdf", impresos.formato_bf(exp, s))
-    st.download_button(f"Descargar {len(declara)} formato{'s' if len(declara) != 1 else ''}", salida.getvalue(),
+        for s in sin_firma:
+            z.writestr(f"Comunicación - {paquete.nombre_seguro(datos_socio(exp, s)['nombres'].title() or 'Socio')}.pdf", impresos.comunicacion(exp, s))
+    st.download_button(f"Descargar {len(declara)} formato{'s' if len(declara) != 1 else ''}" +
+                       (f" y {len(sin_firma)} comunicaci{'ones' if len(sin_firma) != 1 else 'ón'}" if sin_firma else ""), salida.getvalue(),
                        f"Formatos - {paquete.nombre_seguro(titulo(exp))}.zip", MIME_ZIP, icon=":material/download:")
 
 

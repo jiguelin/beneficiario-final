@@ -17,7 +17,7 @@ ETIQUETAS = {
     "conyuge": "Nombre del cónyuge", "doc_conyuge": "Documento del cónyuge", "regimen": "Régimen patrimonial", "regimen_desde": "Régimen patrimonial desde",
     "acciones": "Acciones", "porcentaje": "Porcentaje", "valor_nominal": "Valor nominal",
     "tipo_acciones": "Tipo de acciones", "fecha_cierta": "Fecha cierta", "custodia": "Lugar de custodia",
-    "fecha_formato": "Fecha del formato", "tipo_valor": "Tipo de valor", "es_residente": "Reside en Perú",
+    "fecha_formato": "Entregó su formato firmado", "fecha_comunicado": "Se le comunicó por escrito", "tipo_valor": "Tipo de valor", "es_residente": "Reside en Perú",
     "pais_residencia": "País de residencia", "pais_origen": "País de origen", "capital": "Capital social",
 }
 
@@ -38,7 +38,7 @@ def socio_vacio() -> dict:
     s = persona_vacia()
     s.update(id=uuid.uuid4().hex[:6], es_rep=False, es_empresa=False, estado_civil="", conyuge="", doc_conyuge="",
              regimen="", regimen_desde="", tipo_valor="01", acciones=None, porcentaje=None, valor_nominal=1.0,
-             tipo_acciones="CON DERECHO A VOTO", fecha_cierta="", custodia="PE", fecha_formato="", parientes=[], fuentes=[],
+             tipo_acciones="CON DERECHO A VOTO", fecha_cierta="", custodia="PE", fecha_formato="", fecha_comunicado="", parientes=[], fuentes=[],
              sin_acciones=False, pareja={}, detras=False, duenos=[], pais_origen="")
     return s
 
@@ -493,6 +493,8 @@ def fusionar(exp: dict, lectura: dict, doc: str) -> list[str]:
         for campo, valor in s.items():
             if campo == "_via" or (s.get("es_empresa") and campo in ("es_empresa", "es_residente")):
                 continue
+            if campo == "fecha_formato" and lectura.get("tipo") == "excel_3800" and valor == existente["fecha_comunicado"]:
+                continue  # el Excel lleva una sola fecha: aquí es la de la comunicación, y el formato firmado sigue pendiente
             v = s.get("_via", {}).get(campo, via)
             destino = "rep" if existente["es_rep"] and campo in CAMPOS_PERSONA else existente["id"]
             poner(exp, destino, campo, valor, doc, v)
@@ -1252,6 +1254,16 @@ def plano_doc(numero: str) -> str:
     return re.sub(r"\s+", "", str(numero or "")).upper()
 
 
+def fecha_que_va(s: dict) -> str:
+    """«Fecha de presentación del formato o envío de la comunicación»: la del formato firmado o, si aún no lo entrega, la de la comunicación."""
+    return s["fecha_formato"] or s["fecha_comunicado"]
+
+
+def falta_su_firma(exp: dict) -> list[dict]:
+    """Beneficiarios a quienes se les comunicó y todavía no entregan su formato firmado."""
+    return [a["socio"] for a in analizar(exp) if a["califica"] and a["socio"].get("fecha_comunicado") and not a["socio"]["fecha_formato"]]
+
+
 def filas(exp: dict) -> list[dict]:
     """Una fila por representante y por cada propiedad de cada beneficiario final."""
     pct, indirecto = porcentaje_por_socio(exp), por_cadena(exp)
@@ -1267,16 +1279,16 @@ def filas(exp: dict) -> list[dict]:
             base["P"], base["Q"] = plano_doc(s["doc_conyuge"]), s["regimen"]
 
         if a["directo"]:
-            salida.append({**base, "R": "01", **_valores(s, a["directo"], s["fecha_formato"])})
+            salida.append({**base, "R": "01", **_valores(s, a["directo"], fecha_que_va(s))})
         if a["cadena"]:
-            salida.append({**base, "R": "03", **_valores(valores_por_cadena(exp, s["id"]), a["cadena"], s["fecha_formato"])})
+            salida.append({**base, "R": "03", **_valores(valores_por_cadena(exp, s["id"]), a["cadena"], fecha_que_va(s))})
         for p in s["parientes"]:
             titular = socio_por_id(exp, p["socio"])
             if titular and p["fila"] and p["relacion"] not in FUERA_DE_LISTA:
                 t, suyo = datos_socio(exp, titular), pct.get(titular["id"])
                 de, cuanto = (titular, suyo) if suyo or titular["id"] not in indirecto else (valores_por_cadena(exp, titular["id"]), indirecto[titular["id"]])
                 salida.append({**base, "R": "02", "S": p["relacion"], "T": t["tipo_doc"], "U": plano_doc(t["num_doc"]),
-                               **_valores(de, cuanto or 0, s["fecha_formato"])})
+                               **_valores(de, cuanto or 0, fecha_que_va(s))})
     return salida
 
 

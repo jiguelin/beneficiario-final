@@ -12,7 +12,7 @@ from reportlab.lib.units import mm
 from reportlab.pdfgen.canvas import Canvas
 from reportlab.platypus import KeepTogether, PageBreak, Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle
 
-from .modelo import (analizar, cadena, cambios, datos_socio, desde_regimen, fmt, forma_de_presentar, foto, lleva_cadena, nombre_corto,
+from .modelo import (analizar, cadena, cambios, datos_socio, desde_regimen, falta_su_firma, fmt, forma_de_presentar, foto, lleva_cadena, nombre_corto,
                      nombre_parentesco, pais_origen, pareja_declarada, pareja_es_socia, plano_doc, socio_por_id, titulo, tramos_a_declarar, valores_por_cadena)
 from .parametros import CATALOGOS, FUENTES
 from .reglas import ETIQUETA_SUMA, calcular_ingresos, corta, corte, estado_plazo, larga, nombre_periodo, un_punto
@@ -172,6 +172,34 @@ def formato_bf(exp: dict, socio: dict) -> bytes:
     return _armar(piezas, f"Formato de beneficiario final - {d['nombres'].title()}", f"{e['razon_social']} - RUC {e['ruc']}")
 
 
+def comunicacion(exp: dict, socio: dict) -> bytes:
+    """Carta en que la empresa le pide su formato al beneficiario, con cargo de recepción. Su fecha es la que admite SUNAT si aún no firma."""
+    d, e, rep = datos_socio(exp, socio), exp["empresa"], exp["representante"]
+    fecha = corta(socio["fecha_comunicado"]) or f"{'_' * 5} / {'_' * 5} / {'_' * 8}"
+    ante = "notario" if d["es_residente"] else "notario o, si está fuera del Perú, en el consulado peruano"
+    aire, firma = Spacer(1, 8), lambda *lineas: [Spacer(1, 42), P("_" * 46, CENTRO)] + [P(x, CENTRO) for x in lineas]
+    return _armar([
+        P("COMUNICACIÓN AL BENEFICIARIO FINAL", TITULO),
+        P("Literal b) del párrafo 7.1 del artículo 7 del Reglamento del Decreto Legislativo N.° 1372 (D.S. 003-2019-EF)", SUBTITULO),
+        _tabla([["Fecha", P(fecha)], ["Para", f"{d['nombres'].upper()}, documento {d['num_doc']}"], ["Domicilio", d["domicilio"] or P("_" * 34)],
+                ["De", f"{e['razon_social']}, RUC {e['ruc']}"]], [.2, .8]), aire,
+        P("De nuestra consideración:"), aire,
+        P("Según la información de la empresa, usted califica como su beneficiario final, porque posee 10% o más de su capital, directa o indirectamente. "
+          "Por eso le pedimos que nos entregue lo antes posible:"), aire,
+        P(f"1. El «Formato de la persona natural que califica como beneficiario final», que va adjunto, completo y con su firma certificada ante {ante}."), Spacer(1, 4),
+        P("2. Copia de los documentos que sustentan esos datos, como su documento de identidad y la escritura o transferencia por la que adquirió su participación."), aire,
+        P("Revise los datos del formato y avísenos si alguno no es correcto. La empresa debe informar a SUNAT quiénes son sus beneficiarios finales, "
+          "aunque el formato todavía no se haya entregado (literal c del mismo párrafo)."), aire,
+        P("Si más adelante cambia alguno de esos datos, debe informarlo a la empresa dentro de los 30 días hábiles siguientes (párrafo 8.4 del artículo 8)."), aire,
+        P("Atentamente,"),
+        KeepTogether(firma(esc(rep["nombres"].upper()) or "Representante legal", "Representante legal", esc(e["razon_social"]))), Spacer(1, 22),
+        KeepTogether([_banda("Cargo de recepción"), Spacer(1, 6), P("Recibí esta comunicación y el formato adjunto."), Spacer(1, 8),
+                      P(f"Fecha de recepción: {'_' * 5} / {'_' * 5} / {'_' * 8}")] +
+                     firma(esc(d["nombres"].upper()), f"N.° de documento: {esc(d['num_doc'])}") +
+                     [Spacer(1, 8), P("La empresa conserva este cargo firmado; no se envía a SUNAT.", CHICO)])],
+        f"Comunicación al beneficiario final - {d['nombres'].title()}", f"{e['razon_social']} - RUC {e['ruc']}")
+
+
 def _cadena_del_formato(exp: dict, sid: str, medio: set[str]) -> list:
     """Secciones 3.2.2 y 3.3: por qué empresas llega y los datos de cada una."""
     tramos = cadena(exp)
@@ -243,6 +271,9 @@ def hoja_sustento(exp: dict, toca: dict, alertas: list[dict], autor: str, hoy: d
             criterios.append(f"{nombre_corto(exp, s)} se declara por propiedad indirecta, cadena de titularidad, con {fmt(a['cadena'])}%. SUNAT no explica cómo llenar "
                              f"las acciones en ese caso: se puso la parte que le corresponde ({fmt(v['acciones'])}) de las acciones de la empresa socia, con el valor nominal, "
                              "la fecha cierta y la custodia de esas acciones.")
+        if s in falta_su_firma(exp):
+            criterios.append(f"{nombre_corto(exp, s)} aún no entregaba su formato firmado. Se consignó la fecha de la comunicación, {corta(s['fecha_comunicado'])}, "
+                             "que el Excel de SUNAT admite en esa columna. Conservar el cargo de recepción.")
         if a["califica"] and s["estado_civil"] in ("02", "05") and s["doc_conyuge"] and not s["sin_acciones"] and not pareja_es_socia(exp, s) \
                 and not pareja_declarada(exp, s):
             criterios.append(f"La pareja de {datos_socio(exp, s)['nombres'].title()} no tiene acciones a su nombre. Se consigna su documento y el régimen "

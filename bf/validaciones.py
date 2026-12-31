@@ -8,6 +8,7 @@ import re
 from datetime import date
 
 from .modelo import (CAMPOS_PERSONA, ETIQUETAS, MINIMO, FUERA_DE_LISTA, TIPOS_EMPRESA, accionistas, analizar, cadena, cambios, datos_socio, empresas_intermediarias,
+                     falta_su_firma, fecha_que_va,
                      es_simplificado, fmt, foto, nombre_cortado, nombre_corto, nombre_de, nombre_parentesco, nombre_valores, plano, plano_doc, porcentaje_por_socio, porcentaje_total,
                      sin_resolver, socio_por_id)
 from .reglas import a_fecha, corta, corte, estado_plazo, nombre_periodo, que_me_toca, ruc_valido, vencimiento
@@ -179,9 +180,10 @@ def _socios(h: Hallazgos, exp: dict, periodo: str | None, hoy: date) -> None:
             _persona(h, s, s["id"], hoy)
         elif not s["relacion"]:
             h.falta(s["id"], "Falta: relación con la empresa.", "relacion")
-        for campo in ("estado_civil", "fecha_formato"):
-            if not s.get(campo):
-                h.falta(s["id"], f"Falta: {ETIQUETAS[campo].lower()}.", campo)
+        if not s["estado_civil"]:
+            h.falta(s["id"], f"Falta: {ETIQUETAS['estado_civil'].lower()}.", "estado_civil")
+        if not fecha_que_va(s):
+            h.falta(s["id"], "Falta la fecha en que entregó su formato firmado o, si aún no lo entrega, la fecha en que se le comunicó por escrito que debe hacerlo.", "fecha_formato")
         if a["directo"]:
             _valores(h, s, hoy, fin)
         if s["estado_civil"] in ("02", "05"):
@@ -194,11 +196,14 @@ def _socios(h: Hallazgos, exp: dict, periodo: str | None, hoy: date) -> None:
                 h.falta(s["id"], "El documento del cónyuge lleva hasta 15 caracteres.", "doc_conyuge")
         if (desde := a_fecha(s["regimen_desde"])) and desde > hoy:
             h.revisar(s["id"], "La fecha del matrimonio o de la unión de hecho es posterior a hoy.", "regimen_desde")
-        cierta, formato = a_fecha(s["fecha_cierta"]), a_fecha(s["fecha_formato"])
-        if formato and formato > hoy:
-            h.falta(s["id"], "La fecha del formato no puede ser posterior a hoy.", "fecha_formato")
-        if formato and cierta and formato < cierta:
-            h.revisar(s["id"], f"El formato tiene fecha {corta(formato)}, antes de la fecha cierta ({corta(cierta)}).", "fecha_formato")
+        cierta = a_fecha(s["fecha_cierta"])
+        for campo, cual in (("fecha_formato", "El formato"), ("fecha_comunicado", "La comunicación")):
+            if (f := a_fecha(s[campo])) and f > hoy:
+                h.falta(s["id"], f"{cual} no puede tener una fecha posterior a hoy.", campo)
+            if f and cierta and f < cierta and a_fecha(fecha_que_va(s)) == f:
+                h.revisar(s["id"], f"{cual} tiene fecha {corta(f)}, antes de la fecha cierta ({corta(cierta)}).", campo)
+        if s in falta_su_firma(exp):
+            h.nota(s["id"], f"{quien} todavía no entrega su formato firmado. Se declara con la fecha de la comunicación ({corta(s['fecha_comunicado'])}). Guarda el cargo que firmó.")
         if a["total"] < MINIMO and s["parientes"] and all(p["relacion"] in FUERA_DE_LISTA for p in s["parientes"]):
             h.revisar(s["id"], f"{quien} llega a 10% sumando a sus parientes, pero la lista de SUNAT no trae ese vínculo "
                                f"({nombre_parentesco(s['parientes'][0]['relacion']).lower()}). El Excel sale solo con su propiedad directa. Consulta a SUNAT cómo indicarlo.")

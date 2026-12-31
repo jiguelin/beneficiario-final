@@ -9,7 +9,7 @@ import streamlit as st
 from .. import sesion, ui
 from ..almacen import CambioAjeno, leer_respaldo, respaldo
 from ..ejemplo import empresa_ejemplo
-from ..modelo import titulo
+from ..modelo import falta_su_firma, titulo
 from ..reglas import corta, corte
 from ..validaciones import ESTADOS, estado
 from . import documentos
@@ -69,7 +69,8 @@ def mostrar() -> None:
     tabla = pd.DataFrame([{
         "Empresa": titulo(f["datos"]), "RUC": f["datos"]["empresa"]["ruc"], "Periodo": estados[f["id"]]["periodo"],
         "Vence": corta(estados[f["id"]]["vence"]), "Plazo": _plazo(estados[f["id"]]),
-        "Estado": ESTADOS[estados[f["id"]]["clave"]] + (f" ({estados[f['id']]['faltan']})" if estados[f["id"]]["clave"] == "falta" else ""),
+        "Estado": ESTADOS[estados[f["id"]]["clave"]] + (f" ({estados[f['id']]['faltan']})" if estados[f["id"]]["clave"] == "falta" else "") +
+                  (", falta un formato firmado" if estados[f["id"]]["clave"] == "presentado" and falta_su_firma(f["datos"]) else ""),
         **{k: v(f) for k, v in con_autor.items()}} for f in visibles])
     evento = st.dataframe(tabla, hide_index=True, on_select="rerun", selection_mode="single-row", key=f"tabla.{st.session_state.get('vuelta', 0)}",
                           column_config={"Empresa": st.column_config.TextColumn(width="large")})

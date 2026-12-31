@@ -66,6 +66,8 @@ No cubre a beneficiarios por control o por puesto administrativo superior, manda
 
 **Las fechas van en el Excel como texto dd/mm/aaaa,** en celdas con formato de texto. Si van como fecha, la macro de SUNAT las lee con el formato corto de Windows (5/03/1990) y las rechaza, o cambia el día por el mes. Por eso conviene corregir los datos en la app y no en el Excel.
 
+**Si un beneficiario aún no firma,** se puede declarar con la fecha en que la empresa le comunicó por escrito que debe entregar su formato (D.S. 003-2019-EF, artículo 7, párrafo 7.1, literales b y c). La app prepara esa carta con cargo de recepción y, después de presentar, recuerda qué formatos firmados faltan.
+
 SUNAT cifra los archivos CT y GE con su propio programa. La app no lo imita: esos archivos los genera el botón del Excel oficial, en una PC con Windows.
 
 ## Datos personales

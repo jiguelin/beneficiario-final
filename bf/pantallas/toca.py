@@ -44,7 +44,7 @@ def _preguntas(exp: dict) -> None:
     elif situacion == "cambio":
         ui.fecha_suelta("fecha_cambio", "¿Cuándo fue el cambio?", "Fecha de la transferencia de acciones, del nuevo domicilio o del nuevo gerente.")
         ui.fecha_suelta("fecha_comunicacion", "¿Cuándo entregó el socio su nuevo formato?",
-                        "Si cambió el gerente, la fecha en que se comunicó. De esta fecha sale el periodo.")
+                        "Si aún no lo entrega, la fecha en que se le comunicó por escrito que debe hacerlo. Si cambió el gerente, la fecha en que se comunicó. De esta fecha sale el periodo.")
     elif situacion == "error":
         _error(exp)
     if situacion and situacion != "sin_cambios":
@@ -246,7 +246,7 @@ def _explicaciones(exp: dict, toca: dict) -> None:
         st.caption(f"Fuentes: {enlace('preguntas')} y {enlace('reglamento')}.")
     with st.expander("Cuándo hay que volver a presentar"):
         st.markdown("| Situación | Qué se presenta | Periodo | Plazo |\n|---|---|---|---|\n"
-                    "| Cambió un socio, un porcentaje o sus datos | Nueva declaración | Mes en que el socio entregó su formato | 30 días hábiles desde el día siguiente |\n"
+                    "| Cambió un socio, un porcentaje o sus datos | Nueva declaración | Mes en que el socio entregó su formato o, si no, en que se le comunicó | 30 días hábiles desde el día siguiente |\n"
                     "| Cambió el gerente general | Nueva declaración | Mes en que se comunicó | 30 días hábiles desde el cambio |\n"
                     "| Había un error y aún no vence | Sustitutoria | El mismo | Hasta el vencimiento |\n"
                     "| Había un error y ya venció | Rectificatoria | El mismo | Antes de que SUNAT notifique |\n"

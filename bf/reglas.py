@@ -248,11 +248,11 @@ def _segun_reglas(exp: dict, hoy: date) -> dict:
         cambio, formato = a_fecha(exp.get("fecha_cambio")), a_fecha(exp.get("fecha_comunicacion"))
         r["tipo"] = "actualizacion"
         if not formato:
-            r["falta"] = "la fecha en que el socio entregó su nuevo formato (o en que la empresa supo del cambio)"
+            r["falta"] = "la fecha en que el socio entregó su nuevo formato o, si no lo entregó, en que se le comunicó por escrito que debe hacerlo"
             return r
         r.update(periodo=periodo_de(formato), limite=sumar_habiles(formato, 30),
                  segura=sumar_habiles(cambio or formato, 30))
-        r["motivo"] = (f"Es una actualización. El periodo es el mes en que se entregó el formato: "
+        r["motivo"] = (f"Es una actualización. El periodo es el mes en que se entregó el formato o, si no, en que se hizo la comunicación: "
                        f"{nombre_periodo(r['periodo'])}.")
         if cambio and formato < cambio:
             r["avisos"].append("El formato tiene fecha anterior al cambio. Revisa las dos fechas.")

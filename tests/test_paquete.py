@@ -31,7 +31,7 @@ def test_un_solo_beneficiario_va_sin_excel(exp, hoy):
 
 def test_no_genera_si_falta_algo(exp, hoy):
     exp["socios"][0]["fecha_formato"] = ""
-    with pytest.raises(ValueError, match="fecha del formato"):
+    with pytest.raises(ValueError, match="formato firmado"):
         paquete.armar(exp, "Prueba", hoy)
 
 

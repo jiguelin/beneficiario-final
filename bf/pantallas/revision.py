@@ -375,13 +375,20 @@ def _hecho(accion: str) -> None:
     st.rerun()
 
 
+def _firma(sid: str, a, b) -> None:
+    """Las dos fechas posibles de la última columna del Excel. Basta con una."""
+    with a:
+        ui.fecha(sid, "fecha_formato", ayuda="Cuándo entregó a la empresa su formato firmado. " + ui.EXPLICA["formato"])
+    with b:
+        ui.fecha(sid, "fecha_comunicado", ayuda=ui.EXPLICA["comunicado"])
+
+
 def _detras(exp: dict, s: dict, a: dict) -> None:
     """Persona que solo participa a través de una empresa socia: no tiene acciones a su nombre."""
-    x, y = st.columns(2)
+    x, y, z = st.columns(3)
     with x:
         ui.lista(s["id"], "relacion", "relacion", ayuda="Qué es en la empresa que declara. Si no tiene cargo ahí, «Tercero No Vinculado» u «Otros».")
-    with y:
-        ui.fecha(s["id"], "fecha_formato", ayuda="Cuándo entregó a la empresa su formato firmado. " + ui.EXPLICA["formato"])
+    _firma(s["id"], y, z)
     if a["califica"] and a["cadena"]:
         v = valores_por_cadena(exp, s["id"])
         st.caption(f"En el Excel sale como «Indirecta Cadena de Titularidad», con {fmt(a['cadena'])}% y {ui.con_miles(v['acciones']) or '0'} "
@@ -437,11 +444,10 @@ def _socio(exp: dict, s: dict, a: dict) -> None:
     x, y, z = st.columns(3)
     with x:
         ui.fecha(sid, "fecha_cierta", ayuda=ui.EXPLICA["fecha_cierta"])
-    with y:
-        ui.fecha(sid, "fecha_formato", ayuda="Cuándo entregó a la empresa su formato firmado. " + ui.EXPLICA["formato"])
-    with z:
-        ui.lista(sid, "relacion", "relacion", ayuda="La app propone accionista en S.A. y S.A.C., socio en S.R.L. y titular en E.I.R.L.")
-    x, y, z = st.columns(3)
+    _firma(sid, y, z)
+    w, x, y, z = st.columns([1, .85, 1.5, .85])
+    with w:
+        ui.lista(sid, "relacion", "relacion", "Relación", ayuda="Qué es en la empresa. La app propone accionista en S.A. y S.A.C., socio en S.R.L. y titular en E.I.R.L.")
     with x:
         ui.lista(sid, "tipo_valor", "tipo_valor")
     with y:
@@ -460,11 +466,10 @@ def _socio(exp: dict, s: dict, a: dict) -> None:
 
 def _solo_pareja(exp: dict, s: dict) -> None:
     """Ficha de la pareja que se declara por propiedad indirecta: no tiene acciones propias."""
-    x, y, z = st.columns(3, vertical_alignment="bottom")
-    with x:
+    w, x, y, z = st.columns(4, vertical_alignment="bottom")
+    with w:
         ui.lista(s["id"], "relacion", "relacion", ayuda="Qué es en la empresa. Si no tiene cargo ni acciones, «Tercero No Vinculado» u «Otros».")
-    with y:
-        ui.fecha(s["id"], "fecha_formato", ayuda="Cuándo entregó a la empresa su formato firmado. " + ui.EXPLICA["formato"])
+    _firma(s["id"], x, y)
     with z:
         _quitar(exp, s)
     st.caption("No tiene acciones a su nombre. En el Excel sale con las acciones de su pareja, como propiedad indirecta por parentesco.")
