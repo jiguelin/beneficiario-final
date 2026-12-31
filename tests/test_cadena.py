@@ -255,3 +255,15 @@ def test_pide_solo_a_quien_puede_llegar_a_diez(con_extranjera, hoy):
     exp, sur, gerente = con_extranjera
     sur["acciones"], gerente["acciones"] = 400.0, 600.0
     assert any("25% o más" in b["titulo"] for b in solicitud.bloques(exp, hoy)["socio_empresa"])
+
+
+def test_formato_claro_para_quien_firma(exp):
+    """Lo que falta sale como espacio para escribir, lo que no aplica dice «No corresponde» y la firma no queda sola en una hoja."""
+    s = next(x for x in exp["socios"] if x["estado_civil"] == "02")
+    t = texto_pdf(impresos.formato_bf(exp, s))
+    assert "normalmente, la fecha del matrimonio" in t and "Página 1 de 2" in t and "Página 2 de 2" in t
+    segunda = t[t.index("Página 1 de 2"):]
+    assert "3. Beneficiario final por propiedad indirecta" in segunda and "Firma del beneficiario final" in segunda
+    s["estado_civil"] = "01"
+    t = texto_pdf(impresos.formato_bf(exp, s))
+    assert "Desde: _" not in t and t.count("No corresponde") >= 6
