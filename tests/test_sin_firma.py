@@ -8,8 +8,9 @@ from test_app import abrir, app, boton  # noqa: F401
 from test_ia import documento
 
 from bf import carga, ia, impresos, lectores, paquete
-from bf.modelo import al_dia, falta_su_firma, filas, fusionar
+from bf.modelo import al_dia, falta_su_firma, filas, fusionar, nombre_corto
 from bf.reglas import a_fecha, que_me_toca
+from bf.solicitud import mensaje_formatos
 from bf.validaciones import bloqueos, estado, revisar
 
 
@@ -111,3 +112,25 @@ def test_antes_de_presentar_el_formato_tambien_completa_los_datos(exp):
     luis(exp)["telefono"] = ""
     carga.aplicar(exp, [escaneo(telefono="900000555")])
     assert luis(exp)["telefono"] == "900000555" and luis(exp)["fecha_formato"] == "2026-10-25"
+
+
+def test_mensaje_que_acompana_los_formatos(exp):
+    varios = mensaje_formatos(sin_firma(exp), exp["socios"], "Prueba")["texto"]
+    assert "sin firmarlo antes" in varios and "escaneado" in varios and "original" in varios and "multa" not in varios.lower()
+    assert all(nombre_corto(exp, s) in varios for s in exp["socios"])
+    correo = mensaje_formatos(exp, exp["socios"][:1], whatsapp=False)["texto"]
+    assert "*" not in correo and "Envíenos" in correo and "Envíennos" not in correo
+    exp["socios"][0].update(estado_civil="02", regimen_desde="")
+    exp["socios"][1].update(regimen_desde="")
+    assert "«Desde»" in mensaje_formatos(exp, exp["socios"][:1])["texto"]
+    exp["socios"][0]["estado_civil"] = "01"
+    assert "«Desde»" not in mensaje_formatos(exp, exp["socios"][:1])["texto"]
+
+
+def test_el_mensaje_sale_antes_y_despues_de_presentar(app, exp):  # noqa: F811
+    abrir(app, sin_firma(exp), "Archivos")
+    assert sum("sin firmarlo antes" in c.value for c in app.code) == 1
+    next(t for t in app.text_input if t.label == "Número de orden").input("998877")
+    boton(app, "Marcar como presentada").click().run()
+    next(t for t in app.toggle if "Ver los archivos" in t.label).set_value(True).run()
+    assert not app.exception and sum("sin firmarlo antes" in c.value for c in app.code) == 1

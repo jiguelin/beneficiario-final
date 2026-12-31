@@ -27,6 +27,10 @@ def contenido(exp: dict, donde: str) -> None:
     m = solicitud.mensaje(exp, sesion.hoy(), {p: partes[p] for p in partes if p in elegidas}, sesion.autor(), canal == "WhatsApp", motivos)
     if nota := solicitud.nota_interna(exp, sesion.hoy()):
         st.warning(f"**Solo para el equipo, no va en el mensaje.** {nota}", icon=":material/lock:")
+    _copiar(m, canal)
+
+
+def _copiar(m: dict, canal: str) -> None:
     if canal == "Correo":
         st.caption("Asunto")
         st.code(m["asunto"], language=None, wrap_lines=True)
@@ -35,6 +39,14 @@ def contenido(exp: dict, donde: str) -> None:
     if canal == "WhatsApp":
         st.link_button("Abrir en WhatsApp", f"https://wa.me/?text={quote(m['texto'])}", icon=":material/chat:",
                        help="Se abre con el mensaje escrito. Tú eliges el contacto y lo envías.")
+
+
+def formatos(exp: dict, socios: list[dict]) -> None:
+    """Mensaje que acompaña los formatos para que los lleven a la notaría."""
+    with st.expander("Mensaje para enviar los formatos", icon=":material/forward_to_inbox:", key=f"formatos.sec.{exp['id']}"):
+        canal = st.segmented_control("Lo vas a enviar por", ["WhatsApp", "Correo"], default="WhatsApp", required=True, key=f"formatos.canal.{exp['id']}")
+        _copiar(solicitud.mensaje_formatos(exp, socios, sesion.autor(), canal == "WhatsApp"), canal)
+        st.caption("Adjunta los PDF de los formatos. Su respuesta confirmando que los recibieron sirve de constancia: guarda la captura.")
 
 
 @st.dialog("Pedir datos al cliente", width="large")

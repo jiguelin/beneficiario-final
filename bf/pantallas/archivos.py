@@ -9,9 +9,9 @@ import streamlit as st
 from .. import impresos, paquete, sesion, ui
 from ..modelo import analizar, anotar_envio, cambios, datos_socio, declarado_en, desde_regimen, es_simplificado, falta_su_firma, foto, nombre_corto, titulo
 from ..reglas import a_fecha, corta, que_me_toca
-from ..validaciones import alertas_sin_revisar, bloqueos, clave_hallazgo, en_palabras, presentada
+from ..validaciones import alertas_sin_revisar, bloqueos, clave_hallazgo, en_palabras, estado, presentada
 from ..version import VERSION
-from . import documentos
+from . import documentos, pedir
 
 MIME_ZIP, MIME_XLSM = "application/zip", "application/vnd.ms-excel.sheet.macroEnabled.12"
 MIME_XLSX = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
@@ -63,6 +63,8 @@ def _por_firmar(exp: dict) -> None:
         for s in faltan:
             dias = (sesion.hoy() - a_fecha(s["fecha_comunicado"])).days
             ui.fecha(s["id"], "fecha_formato", f"{nombre_corto(exp, s)}, comunicado el {corta(s['fecha_comunicado'])}" + (f", hace {dias} día{'s' if dias != 1 else ''}" if dias > 0 else ""))
+        _descargar(exp, faltan, "seguimiento")
+        pedir.formatos(exp, faltan)
         st.caption("También puedes escribir la fecha a mano. La app no guarda el archivo: conserva el escaneo y el original en la carpeta de la empresa.")
 
 
@@ -83,7 +85,13 @@ def _formatos(exp: dict) -> None:
     if sin_fecha := [nombre_corto(exp, s) for s in declara if s["estado_civil"] in ("02", "05") and not desde_regimen(exp, s)]:
         st.caption(ui.md(f"Sin fecha de matrimonio o de unión de hecho: {', '.join(sin_fecha)}. Si te la dieron, súbela en «Documentos» o escríbela en «Revisión». "
                          "Si no, la escriben a mano en «Desde» antes de firmar. Solo va en este formato: SUNAT no la pide en la declaración."))
-    salida = io.BytesIO()
+    _descargar(exp, declara, "paso1")
+    if sin_firma and not (falta_su_firma(exp) and estado(exp, sesion.hoy())["clave"] == "presentado"):  # ahí ya sale arriba, en el seguimiento
+        pedir.formatos(exp, sin_firma)
+
+
+def _descargar(exp: dict, declara: list[dict], donde: str) -> None:
+    salida, sin_firma = io.BytesIO(), [s for s in declara if not s["fecha_formato"]]
     with zipfile.ZipFile(salida, "w", zipfile.ZIP_DEFLATED) as z:
         for s in declara:
             z.writestr(f"Formato - {paquete.nombre_seguro(datos_socio(exp, s)['nombres'].title() or 'Socio')}.pdf", impresos.formato_bf(exp, s))
@@ -91,7 +99,7 @@ def _formatos(exp: dict) -> None:
             z.writestr(f"Comunicación - {paquete.nombre_seguro(datos_socio(exp, s)['nombres'].title() or 'Socio')}.pdf", impresos.comunicacion(exp, s))
     st.download_button(f"Descargar {len(declara)} formato{'s' if len(declara) != 1 else ''}" +
                        (f" y {len(sin_firma)} comunicaci{'ones' if len(sin_firma) != 1 else 'ón'}" if sin_firma else ""), salida.getvalue(),
-                       f"Formatos - {paquete.nombre_seguro(titulo(exp))}.zip", MIME_ZIP, icon=":material/download:")
+                       f"Formatos - {paquete.nombre_seguro(titulo(exp))}.zip", MIME_ZIP, icon=":material/download:", key=f"formatos.{donde}")
 
 
 # ── 2. Paquete ────────────────────────────────────────────────────────────────

@@ -8,7 +8,7 @@ from __future__ import annotations
 from datetime import date
 
 from .carga import que_falta
-from .modelo import MINIMO, analizar, datos_socio, es_simplificado, mismas_palabras, nombre_corto, pareja_es_socia, sin_resolver
+from .modelo import MINIMO, analizar, datos_socio, desde_regimen, es_simplificado, mismas_palabras, nombre_corto, pareja_es_socia, sin_resolver
 from .reglas import UIT, corta, estado_plazo, multa, que_me_toca
 
 PARTES = {
@@ -231,3 +231,33 @@ def mensaje(exp: dict, hoy: date, partes: dict[str, list[dict]], autor: str = ""
         lineas += [f"Con estos datos prepararemos el formato que cada beneficiario final debe firmar ante notario{donde}. Se lo enviaremos después.", ""]
     lineas += ["Cualquier duda, me pueden escribir o llamar con total confianza.", "", "¡Muchas gracias!"]
     return {"asunto": f"Datos para la Declaración de Beneficiario Final - {empresa}", "texto": "\n".join(lineas + ([autor] if autor else []))}
+
+
+def mensaje_formatos(exp: dict, socios: list[dict], autor: str = "", whatsapp: bool = True) -> dict:
+    """{'asunto', 'texto'} para acompañar los formatos: que los firmen ante notario y devuelvan el escaneo."""
+    negrita = (lambda t: f"*{t}*") if whatsapp else (lambda t: t)
+    empresa, uno = exp["empresa"]["razon_social"].strip() or "su empresa", len(socios) == 1
+    nombres = [nombre_corto(exp, s) for s in socios]
+    v = lambda singular, plural: singular if uno else plural
+    fuera = any(not datos_socio(exp, s)["es_residente"] for s in socios)
+    casados = [s for s in socios if s["estado_civil"] in ("02", "05") and not desde_regimen(exp, s)]
+    desde = f" En «Desde» va la fecha {'del matrimonio' if all(s['estado_civil'] == '02' for s in casados) else 'del matrimonio o de la unión de hecho'}." if casados else ""
+    pasos = [
+        v("Revise que sus datos estén correctos. Si algo no coincide, avísenos antes de firmar y lo corregimos.",
+          "Revisen que sus datos estén correctos. Si algo no coincide, avísennos antes de firmar y lo corregimos."),
+        v("Imprima", "Impriman") + " el formato completo y " + v("llene", "llenen") + f" a mano los espacios en blanco que correspondan.{desde}",
+        v("Llévelo", "Llévenlo") + f" a la notaría{' o, si está fuera del Perú, al consulado peruano,' if fuera else ''} con su documento de identidad, "
+        f"{negrita('sin firmarlo antes')}. Se firma allí y se pide legalizar la firma.",
+        v("Envíenos", "Envíennos") + " el documento escaneado, con todas sus páginas. Deben verse bien la firma, los sellos y la fecha de la legalización.",
+        v("Entregue", "Entreguen") + " el original a la empresa, que debe conservarlo por si SUNAT lo solicita.",
+    ]
+    lineas = [
+        v(f"{nombres[0]}, buen día.", "Estimados, buen día."), "",
+        v("Le enviamos adjunto su ", "Les enviamos adjunto el ") + f"{negrita('Formato de Beneficiario Final')} de {negrita(empresa)}" + v("" if empresa.endswith(".") else ".", f", uno para cada persona: {'; '.join(nombres)}."), "",
+        "SUNAT pide a las empresas identificar a sus beneficiarios finales, es decir, a las personas que tienen 10% o más de su capital, directa o indirectamente. "
+        + v("Por eso necesitamos que firme su formato, con la firma legalizada.", "Por eso necesitamos que cada uno firme el suyo, con la firma legalizada."), "",
+        negrita("Los pasos son:"), *[f"{i}. {p}" for i, p in enumerate(pasos, 1)], "",
+        v("Le agradeceremos enviarlo", "Les agradeceremos enviarlo") + " dentro de las próximas dos semanas. "
+        + v("Por favor, confírmenos que recibió este mensaje y su formato.", "Por favor, respondan cada uno para confirmar que recibieron este mensaje y su formato."), "",
+        "Cualquier duda, " + v("me puede", "me pueden") + " escribir o llamar con total confianza.", "", "¡Muchas gracias!"]
+    return {"asunto": f"Formato de Beneficiario Final para firmar - {empresa}", "texto": "\n".join(lineas + ([autor] if autor else []))}
