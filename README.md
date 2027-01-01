@@ -29,6 +29,7 @@ Las tablas de la base se crean solas la primera vez. Si cambias `requirements.tx
 | `bf/lectores.py` | Lectura de los PDF de SUNAT y del Excel FV 3800. Sin IA |
 | `bf/ia.py` | Lectura de escaneos y fotos con Claude |
 | `bf/validaciones.py` | Lo que falta, las alertas y las notas |
+| `bf/control.py` | Control de anteriores: constancia, periodo y plazo de lo que ya se declaró |
 | `bf/solicitud.py` | Mensaje para pedir datos al cliente, por WhatsApp o correo |
 | `bf/excel_sunat.py` | Llena el Excel oficial sin tocar sus macros |
 | `bf/excel_cadena.py` | Llena el segundo Excel de SUNAT, el de la cadena de titularidad |
@@ -59,6 +60,8 @@ Si la empresa socia ya declaró, sus dueños se traen de su Excel FV 3800 o, si 
 No cubre a beneficiarios por control o por puesto administrativo superior, mandatarios ni entes jurídicos. En esos casos la app avisa y no genera el Excel.
 
 **Si ya declaró,** basta con subir la constancia de SUNAT: la empresa queda como presentada, con su número de orden. Con el Excel que se envió, la app sabe además qué se declaró, y desde ahí se empieza un cambio o una corrección.
+
+**Control de anteriores** es una vista aparte, para revisar lo que se declaró antes o fuera de la app sin mezclarlo con lo que hay que declarar. Se pega la lista de clientes, se suben las constancias y las anuales de 2021 y 2022, y cada empresa queda como correcta, fuera de plazo, con periodo que no coincide o sin constancia. SUNAT entiende como no presentada la declaración hecha en un periodo que no correspondía. Si la empresa nunca declaró, se elige «Es la primera vez que declara» y pasa a «Por declarar».
 
 **El porcentaje sale de las acciones,** no de la Ficha RUC, que suele traerlo redondeado o sin actualizar. Las acciones se leen de la escritura, la copia literal o una hoja de cálculo del equipo (.xlsx, .ods o .csv) con una columna de socios y otra de acciones. Basta una parte del nombre si solo le corresponde a un socio, y la columna del porcentaje «según Ficha RUC» no se toma.
 

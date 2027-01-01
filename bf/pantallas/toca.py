@@ -4,6 +4,7 @@ from __future__ import annotations
 import streamlit as st
 
 from .. import sesion, ui
+from ..control import aparte
 from ..modelo import declarado_en, forma_de_presentar
 from ..parametros import PARAMETROS, enlace
 from ..reglas import (ETIQUETA_SUMA, FIN_NUEVAS, INICIO_NUEVAS, SITUACIONES, UIT, a_fecha, calcular_ingresos, comprobar_periodo, corta, estado_plazo,
@@ -31,6 +32,9 @@ def mostrar() -> None:
 # ── Preguntas ─────────────────────────────────────────────────────────────────
 def _preguntas(exp: dict) -> None:
     st.subheader("Cuéntame de la empresa")
+    if aparte(exp) and not exp["historial"]:
+        st.info("Está en «Control de anteriores». Si ya declaró, sube la constancia en «Documentos». Si nunca declaró, elige «Es la primera vez que declara» "
+                "y pasará a «Por declarar».", icon=":material/fact_check:")
     if exp["historial"]:
         u = exp["historial"][-1]
         st.info(f"Ya hay un envío registrado: {'N.° ' + u['orden'] + ', ' if u.get('orden') else ''}periodo {u['periodo'] or 'sin dato'}"
@@ -142,6 +146,8 @@ def _comprobacion(exp: dict, hoy) -> None:
     icono = {"bien": ":green[:material/check_circle:]", "mal": ":orange[:material/warning:]", "falta": ":gray[:material/help:]"}[c["nivel"]]
     with st.container(border=True):
         st.markdown(f"{icono} **{c['titulo']}**  \n{c['texto']}")
+        if c["nivel"] != "bien" or exp["control_nota"]:
+            ui.texto_suelto("control_nota", "Si ya lo revisaste y está bien, anota por qué", "En «Control de anteriores» saldrá como revisada.")
         if not c["filas"]:
             return
         if c["plazo"]:

@@ -54,7 +54,7 @@ def nuevo() -> dict:
         "periodo_manual": "", "motivo_manual": "",
         "representante": persona_vacia(), "socios": [], "capitales": [], "nombres_vistos": {}, "personas_sueltas": [], "datos_sueltos": [],
         "documentos": [], "conflictos": [], "historial": [], "declarado_antes": None, "revisados": [], "generados": [], "ingresos_anio": {},
-        "meses_anio": {}, "ingresos_mano": {},
+        "meses_anio": {}, "ingresos_mano": {}, "control": False, "control_nota": "",
     }
 
 

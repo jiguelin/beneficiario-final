@@ -6,6 +6,7 @@ import time
 import streamlit as st
 
 from bf import sesion, ui
+from bf.control import aparte
 from bf.modelo import al_dia, titulo
 from bf.pantallas import archivos, documentos, empresas, revision, toca
 from bf.reglas import corta
@@ -75,8 +76,9 @@ def barra() -> None:
                 st.caption(f"RUC {exp['empresa']['ruc']}")
             if r["periodo"]:
                 st.markdown(f"**Periodo {r['periodo']}**" + (f"  \nVence {corta(r['vence'])}" if r["vence"] else ""))
-            color = {"presentado": "green", "listo": "green", "nada": "green", "alertas": "orange", "falta": "red", "espera": "gray"}[r["clave"]]
-            st.markdown(f":{color}-badge[{ESTADOS[r['clave']]}]")
+            solo_control = aparte(exp) and not exp["historial"]
+            color = "gray" if solo_control else {"presentado": "green", "listo": "green", "nada": "green", "alertas": "orange", "falta": "red", "espera": "gray"}[r["clave"]]
+            st.markdown(f":{color}-badge[{'En control de anteriores' if solo_control else ESTADOS[r['clave']]}]")
             _guardado(exp)
             st.divider()
         st.caption(ui.md(f"Entraste como {sesion.autor()}"))
@@ -123,7 +125,7 @@ def empresa() -> None:
             st.rerun()
         return
     pasos = {p: f"{i}. {p}" for i, p in enumerate(sesion.PASOS, 1)}
-    if por_confirmar := len(pendientes(exp)) + len(exp["conflictos"]):
+    if (por_confirmar := len(pendientes(exp)) + len(exp["conflictos"])) and not aparte(exp):
         pasos["Revisión"] += f" ({por_confirmar})"
     st.session_state.setdefault("paso", sesion.PASOS[0])
     elegido = st.segmented_control("Paso", sesion.PASOS, format_func=pasos.get, default=st.session_state.paso, label_visibility="collapsed",

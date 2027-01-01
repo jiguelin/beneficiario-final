@@ -260,7 +260,10 @@ def con_claude(leidos: list[dict], leer_ia: Callable[[list[dict]], list[dict]], 
 # ── Qué documentos faltan ─────────────────────────────────────────────────────
 def que_falta(exp: dict) -> list[dict]:
     """Lista corta: qué documento conviene subir todavía y para qué."""
+    from .control import aparte, documentos
     from .modelo import datos_socio
+    if aparte(exp):
+        return documentos(exp, date.today())
     from .reglas import INICIO_NUEVAS, a_fecha, calcular_ingresos
     tipos, e = {d["tipo"] for d in exp["documentos"]}, exp["empresa"]
     lista = []

@@ -8,11 +8,14 @@ import streamlit as st
 
 from .. import sesion, ui
 from ..almacen import CambioAjeno, leer_respaldo, respaldo
+from ..control import aparte
 from ..ejemplo import empresa_ejemplo
 from ..modelo import falta_su_firma, titulo
 from ..reglas import corta, corte
 from ..validaciones import ESTADOS, estado
-from . import documentos
+from . import control, documentos
+
+VISTAS = {"actuales": "Por declarar", "control": "Control de anteriores"}
 
 
 def _plazo(r: dict) -> str:
@@ -28,7 +31,17 @@ def _plazo(r: dict) -> str:
 
 def mostrar() -> None:
     ui.cabeza("Beneficiario final", "Declaración FV 3800 de SUNAT: de los documentos al archivo listo para subir")
-    hoy, filas = sesion.hoy(), sesion.otros()
+    vista = st.session_state.setdefault("vista", "actuales")
+    elegida = st.segmented_control("Vista", list(VISTAS), format_func=VISTAS.get, default=vista, label_visibility="collapsed", key=f"vista.{vista}", required=True)
+    if elegida and elegida != vista:
+        st.session_state.vista = elegida
+        st.session_state.pop("resultado", None)
+        st.rerun()
+    hoy, todas = sesion.hoy(), sesion.otros()
+    if vista == "control":
+        control.mostrar(todas, hoy)
+        return
+    filas = [f for f in todas if not aparte(f["datos"])]  # las que solo se revisan no se mezclan con las que hay que declarar
     estados = {f["id"]: estado(f["datos"], hoy) for f in filas}
 
     a, b = st.columns([1, 2.2], gap="large", vertical_alignment="center")
@@ -43,7 +56,7 @@ def mostrar() -> None:
 
     if not filas:
         _bienvenida()
-        _respaldo(filas)
+        _respaldo(todas)
         return
 
     por_firmar = {f["id"]: len(falta_su_firma(f["datos"])) if estados[f["id"]]["clave"] == "presentado" else 0 for f in filas}
@@ -66,7 +79,8 @@ def mostrar() -> None:
                 and (not elegidos or estados[f["id"]]["clave"] in elegidos or "firma" in elegidos and por_firmar[f["id"]])]
     visibles.sort(key=lambda f: (prioridad[estados[f["id"]]["clave"]], not por_firmar[f["id"]], estados[f["id"]]["vence"] or date.max, titulo(f["datos"]).lower()))
     if not visibles:
-        st.write("Ninguna empresa coincide con la búsqueda.")
+        otras = [f for f in todas if aparte(f["datos"]) and texto and (texto in titulo(f["datos"]).lower() or texto in f["datos"]["empresa"]["ruc"])]
+        st.write("Está en «Control de anteriores»." if otras else "Ninguna empresa coincide con la búsqueda.")
         return
     con_autor = {"Último cambio": lambda f: f["actualizado_por"]} if sesion.hay_base() else {}
     tabla = pd.DataFrame([{
@@ -82,7 +96,7 @@ def mostrar() -> None:
         elegida = visibles[evento.selection.rows[0]]["id"]
         sesion.abrir_id(elegida, sesion.PASOS[1] if estados[elegida]["periodo"] else sesion.PASOS[0])
         st.rerun()
-    _respaldo(filas)
+    _respaldo(todas)
 
 
 def _bienvenida() -> None:

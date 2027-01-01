@@ -228,14 +228,25 @@ def comprobar_periodo(exp: dict, hoy: date) -> dict | None:
     """¿La primera declaración se presentó en el periodo que le tocaba según sus ingresos?
 
     Los tramos de 2022 y 2023 (R.S. 000041-2022) miran los ingresos de 2021 y 2022, no los de 2024. El de 2023/05 es solo para quien no estaba
-    obligada antes. Devuelve nivel («bien», «mal» o «falta»), texto, filas de la tabla y los años cuyo ingreso falta.
+    obligada antes. Devuelve nivel («bien», «mal» o «falta»), texto, filas de la tabla, los años cuyo ingreso falta y el envío que se comprobó.
     """
     envios = sorted(h["periodo"] for h in exp["historial"] if h.get("periodo") and h.get("tipo") != "actualizacion")
     if not envios:
         return None
-    hecho, empresa = envios[0], exp["empresa"]
+    r = _comprobar(exp, hoy, envios[0])
+    if r["nivel"] == "mal" and r["toca"] in envios:  # declaró en un periodo que no era y después en el que sí: vale la segunda
+        r = _comprobar(exp, hoy, r["toca"])
+    return r
+
+
+def _comprobar(exp: dict, hoy: date, hecho: str) -> dict:
+    empresa = exp["empresa"]
+    envio = next(h for h in exp["historial"] if h.get("periodo") == hecho)
+    vence, fecha = vencimiento(hecho, empresa["ruc"], exp["buen_contribuyente"]), a_fecha(envio.get("fecha"))
+    r = {"filas": [], "faltan": [], "plazo": "", "envio": envio, "vence": vence, "tarde": bool(vence and fecha and fecha > vence), "toca": "", "pide": "",
+         "por_confirmar": []}
     if hecho == PARAMETROS["tramos_anteriores"][0]["periodo"]:
-        return {"nivel": "falta", "titulo": "Esto no sale de sus ingresos", "filas": [], "faltan": [],
+        return {**r, "nivel": "falta", "titulo": "Esto no sale de sus ingresos", "pide": "si era PRICO en noviembre de 2019",
                 "texto": f"{hecho} les tocaba solo a los principales contribuyentes (PRICO) de noviembre de 2019. Confírmalo con la empresa."}
     inicio = a_fecha(empresa["fecha_activacion"]) or a_fecha(empresa["fecha_inscripcion"])
     filas, pasa = [], {}
@@ -253,16 +264,14 @@ def comprobar_periodo(exp: dict, hoy: date) -> dict | None:
             pasa[anio], dice = None, "Falta el dato" if monto is None else "Faltan meses"
         filas.append({"anio": anio, "monto": monto, "limite": limite, "uit": minimo, "dice": dice, "periodo": "2022/05 o 2022/08" if anio == 2021 else "2023/05"})
     faltan = [a for a in (2021, 2022) if pasa[a] is None]
-    r = {"filas": filas, "faltan": faltan, "plazo": ""}
-    envio = next(h for h in exp["historial"] if h.get("periodo") == hecho)
-    vence, fecha = vencimiento(hecho, empresa["ruc"], exp["buen_contribuyente"]), a_fecha(envio.get("fecha"))
+    r.update(filas=filas, faltan=faltan)
     if vence and fecha:
         r["plazo"] = f"Se presentó el {corta(fecha)} y vencía el {corta(vence)}: " + ("a tiempo." if fecha <= vence else "fuera de plazo.")
     if pasa[2021]:
         mil = ingresos_del_anio(exp, 2021)[0] > 1000 * UIT[2021]
         toca = "2022/05" if mil else "2022/08"
         if not mil and not ingresos_del_anio(exp, 2021)[1]:
-            return {**r, "nivel": "falta", "titulo": "Faltan meses de 2021", "faltan": [2021], "texto": "Con los que hay no se sabe si pasó de 1,000 UIT."}
+            return {**r, "nivel": "falta", "titulo": "Faltan meses de 2021", "faltan": [2021], "pide": "ingresos de 2021", "texto": "Con los que hay no se sabe si pasó de 1,000 UIT."}
     elif pasa[2022]:
         toca = "2023/05"
     elif hecho in ("2022/05", "2022/08"):
@@ -273,12 +282,12 @@ def comprobar_periodo(exp: dict, hoy: date) -> dict | None:
         toca = None
     if toca == "":
         anio = 2022 if hecho == "2023/05" or pasa[2021] is False else 2021
-        return {**r, "nivel": "falta", "titulo": f"Falta un dato para comprobar {hecho}",
+        return {**r, "nivel": "falta", "titulo": f"Falta un dato para comprobar {hecho}", "pide": f"ingresos de {anio}",
                 "texto": f"Lo decide el ingreso neto de {anio}, que aún no está. Los ingresos de 2024 no sirven para ese periodo."}
     if toca is None:
         ahora = _segun_reglas({**exp, "situacion": "primera", "obligada_antes": False}, hoy)
         if not ahora["periodo"]:
-            return {**r, "nivel": "falta", "titulo": f"Falta un dato para comprobar {hecho}", "texto": f"Se necesita {ahora['falta']}."}
+            return {**r, "nivel": "falta", "titulo": f"Falta un dato para comprobar {hecho}", "pide": ahora["falta"], "texto": f"Se necesita {ahora['falta']}."}
         toca = ahora["periodo"]
     if toca == hecho:
         antes = [a for a in faltan if a < 2022 or hecho > "2023/05"]
@@ -286,13 +295,13 @@ def comprobar_periodo(exp: dict, hoy: date) -> dict | None:
         if antes:
             topes = " y ".join(f"en {f['anio']} no pasó de S/ {f['limite']:,.0f}" for f in filas if f["anio"] in antes)
             sujeto = f" Falta confirmar que {topes}: si pasó, le tocaba antes."
-        return {**r, "nivel": "bien", "titulo": f"{hecho} coincide con sus ingresos", "texto": f"Es el periodo que le tocaba para su primera declaración.{sujeto}"}
+        return {**r, "nivel": "bien", "por_confirmar": antes, "titulo": f"{hecho} coincide con sus ingresos", "texto": f"Es el periodo que le tocaba para su primera declaración.{sujeto}"}
     if toca == "otro":
         texto = f"Sus ingresos de 2021 no llegaban a lo que pedía {hecho}."
     else:
         texto = f"Por sus ingresos, la primera le tocaba en {toca}."
-    return {**r, "nivel": "mal", "titulo": f"{hecho} no coincide con sus ingresos",
-            "texto": texto + f" Si la de {hecho} fue por un cambio de socios o de datos, está bien. Si fue la primera, revísalo: SUNAT no la toma como presentada si se hizo en otro periodo."}
+    return {**r, "nivel": "mal", "toca": "" if toca == "otro" else toca, "titulo": f"{hecho} no coincide con sus ingresos",
+            "texto": texto + f" Si la de {hecho} fue por un cambio de socios o de datos, está bien. Si fue la primera, revísalo: SUNAT da por no presentada la que se hizo en otro periodo."}
 
 
 # ── ¿Qué me toca? ─────────────────────────────────────────────────────────────

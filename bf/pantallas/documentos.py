@@ -4,6 +4,7 @@ from __future__ import annotations
 import streamlit as st
 
 from .. import carga, ia, sesion, ui
+from ..control import aparte
 from ..lectores import NOMBRES_TIPO
 from ..modelo import (anotar_dueno_suelto, anotar_pareja, anotar_socio_suelto, cambiar_representante, descartar_suelta, describir_datos, grupos_de_pareja,
                       nombre_corto, nombre_de, nuevo, pareja_probable, plano_doc, posibles_parejas, resolver_datos, solo_de_pareja, titulo)
@@ -52,11 +53,11 @@ def _anotar(resumen: dict, destino: dict, docs: list[dict], linea, es_abierto: b
         previo = {"id": destino["id"], "nombre": titulo(destino), "abierta": es_abierto, "nueva": nueva, "anotados": anotados,
                   "repetidos": 0 if anotados else len(docs)}
         resumen["empresas"].append(previo)
-    previo.update(confirmar=len(pendientes(destino)), conflictos=len(destino["conflictos"]))
+    previo.update(confirmar=0 if aparte(destino) else len(pendientes(destino)), conflictos=len(destino["conflictos"]))
 
 
-def procesar(subidos: list[tuple[str, bytes]], dentro: bool) -> None:
-    """Lee los archivos, los reparte por empresa y deja un resumen en la sesión."""
+def procesar(subidos: list[tuple[str, bytes]], dentro: bool, control: bool = False) -> None:
+    """Lee los archivos, los reparte por empresa y deja un resumen en la sesión. control: las empresas nuevas van al control de anteriores."""
     abierto = sesion.exp() if dentro else None
     resumen = {"empresas": [], "sueltos": [], "sin_uso": 0, "error": ""}
     with st.status("Leyendo documentos…", expanded=True) as estado:
@@ -86,6 +87,8 @@ def procesar(subidos: list[tuple[str, bytes]], dentro: bool) -> None:
             es_abierto = bool(abierto) and ruc == ruc_abierto
             existe = guardados.get(ruc)
             destino = abierto if es_abierto else (sesion.almacen().uno(existe) if existe else nuevo())
+            if control and not existe:
+                destino["control"] = True
             _anotar(resumen, destino, docs, linea, es_abierto, nueva=not es_abierto and not existe)
             tocados[destino["id"]] = destino
         if resumen["sueltos"] and hay_claude():  # un escaneo suelto puede decir de qué empresa es
@@ -98,13 +101,13 @@ def procesar(subidos: list[tuple[str, bytes]], dentro: bool) -> None:
     st.session_state.resultado = resumen
 
 
-def subir(dentro: bool, rotulo: str) -> None:
+def subir(dentro: bool, rotulo: str, control: bool = False) -> None:
     """Zona de carga. Procesa al soltar los archivos y luego se vacía."""
     n = st.session_state.get("n_carga", 0)
     with st.container(key="subir"):
-        subidos = st.file_uploader(rotulo, type=TIPOS_ARCHIVO, accept_multiple_files=True, key=f"carga.{dentro}.{n}")
+        subidos = st.file_uploader(rotulo, type=TIPOS_ARCHIVO, accept_multiple_files=True, key=f"carga.{dentro}.{control}.{n}")
     if subidos:
-        procesar([(a.name, a.getvalue()) for a in subidos], dentro)
+        procesar([(a.name, a.getvalue()) for a in subidos], dentro, control)
         st.session_state.n_carga = n + 1
         if dentro:
             sesion.guardar()
@@ -130,7 +133,7 @@ def mostrar_resultado() -> None:
             a.markdown(f"**{ui.md(e['nombre'])}**{' (nueva)' if e['nueva'] else ''}: {', '.join(partes) or 'sin documentos nuevos'}.")
             if not e["abierta"] and b.button("Abrir", key=f"abrir.res.{i}", width="stretch"):
                 st.session_state.pop("resultado")
-                sesion.abrir_id(e["id"])
+                sesion.abrir_id(e["id"], sesion.PASOS[1] if st.session_state.get("vista") == "control" else sesion.PASOS[0])
                 st.rerun()
         if r["sin_uso"]:
             st.caption(f"{r['sin_uso']} archivo(s) no hacen falta para esta declaración y no se usaron.")
@@ -186,7 +189,8 @@ def mostrar() -> None:
             st.success(ui.md(aviso), icon=":material/check_circle:")
         _quienes_son(exp)
         _de_quien_son(exp)
-        pedir.seccion(exp)
+        if not aparte(exp):
+            pedir.seccion(exp)
         st.subheader("Documentos leídos")
         _lista(exp)
 
